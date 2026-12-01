@@ -13,6 +13,7 @@ import {
   getChannelName,
   getConditionName,
   getCurrencyName,
+  pendingExpiryLabel,
 } from '@/lib/reservations'
 import { loadProperties, Property, ZONAS, PROPERTY_TYPES, AMENITIES } from '@/lib/properties'
 import { canCurrent } from '@/lib/permissions'
@@ -375,6 +376,11 @@ export default function BookingsPage() {
                       <td className="px-3 py-3 text-gray-500">{r.id}</td>
                       <td className="px-3 py-3">
                         <span className={`px-2 py-1 text-xs font-medium rounded-full ${getStatusColor(r.status)}`}>{getStatusName(r.status)}</span>
+                        {pendingExpiryLabel(r) && (
+                          <span className={`mt-1 block whitespace-nowrap text-xs ${pendingExpiryLabel(r) === 'vencida' ? 'text-red-600' : 'text-gray-500'}`}>
+                            {pendingExpiryLabel(r)}
+                          </span>
+                        )}
                       </td>
                       <td className="px-3 py-3 font-medium text-gray-900">{r.propertyName}</td>
                       <td className="px-3 py-3 text-gray-700">{formatDate(r.checkInDate)}</td>

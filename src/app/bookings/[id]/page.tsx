@@ -13,6 +13,8 @@ import {
   getChannelName,
   getConditionName,
   getCurrencyName,
+  pendingExpiryLabel,
+  receivedOf,
 } from '@/lib/reservations'
 import { loadProperties } from '@/lib/properties'
 import { buildReservationSummary, copyText } from '@/lib/reservationSummary'
@@ -98,7 +100,7 @@ export default function ReservationDetailPage() {
                 <p className="mt-1 text-sm text-gray-500">
                   {r.firstName} {r.lastName} ·{' '}
                   <span className={`px-2 py-1 text-xs font-medium rounded-full ${getStatusColor(r.status)}`}>
-                    {getStatusName(r.status)}
+                    {getStatusName(r.status)}{pendingExpiryLabel(r) && ` · ${pendingExpiryLabel(r)}`}
                   </span>
                 </p>
               </div>
@@ -139,7 +141,15 @@ export default function ReservationDetailPage() {
               <Field label="Fecha check-out" value={formatDate(r.checkOutDate)} />
               <Field label="Horario check-in" value={r.checkInTime} />
               <Field label="Horario check-out" value={r.checkOutTime} />
-              <Field label="Cantidad de huéspedes" value={r.guests} />
+              <Field
+                label="Cantidad de huéspedes"
+                value={r.adults !== undefined
+                  ? `${r.guests} (${r.adults} adulto${r.adults === 1 ? '' : 's'}${r.minors ? `, ${r.minors} menor${r.minors === 1 ? '' : 'es'}` : ''})`
+                  : r.guests}
+              />
+              {r.status === 'PENDIENTE' && (
+                <Field label="Vencimiento" value={r.pendingNoExpiry || !r.pendingExpiresAt ? 'Sin vencimiento' : pendingExpiryLabel(r)} />
+              )}
             </div>
           </Section>
 
@@ -180,7 +190,12 @@ export default function ReservationDetailPage() {
                 label="Seña"
                 value={r.senaException ? 'Sin seña (excepción autorizada por admin)' : `${r.senaPct}% (${amount(r.senaValue)})`}
               />
+              <Field label="Seña recibida" value={amount(receivedOf(r))} />
               <Field label="Restante" value={amount(r.restante)} />
+              {!!r.garantia && <Field label="Garantía reembolsable (aparte)" value={amount(r.garantia)} />}
+              {!!r.exchangeRate && (
+                <Field label="Tipo de cambio" value={`USD 1 = ARS ${r.exchangeRate.toLocaleString('es-AR', { maximumFractionDigits: 2 })}`} />
+              )}
             </div>
           </Section>
 

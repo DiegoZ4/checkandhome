@@ -55,6 +55,9 @@ export interface Reservation {
   checkInTime: string
   checkOutTime: string
   guests: number
+  // Desglose de huéspedes (guests = adults + minors). Las reservas viejas sólo tienen guests.
+  adults?: number
+  minors?: number
 
   // Información del huésped
   firstName: string
@@ -101,8 +104,20 @@ export interface Reservation {
   totalBruto: number
 
   senaPct: number
-  senaValue: number
+  senaValue: number // seña pedida al huésped (se puede editar a mano)
+  // Dinero efectivamente recibido. Restante = Total BRUTO - senaRecibida.
+  // Reservas viejas: no lo tienen (ver receivedOf).
+  senaRecibida?: number
   restante: number
+
+  // Depósito de garantía reembolsable: aparte, no suma al total.
+  garantia?: number
+  // Cotización usada para pasar a pesos los precios base en USD (null si la reserva es en dólares).
+  exchangeRate?: number | null
+
+  // Pendientes: vencimiento elegido ("2026-12-01T18:00", hora local) o sin vencimiento.
+  pendingExpiresAt?: string
+  pendingNoExpiry?: boolean
 
   createdAt: string
 }
@@ -121,6 +136,68 @@ export function calcNights(checkIn: string, checkOut: string): number {
 export function roundUp(value: number, base: number): number {
   if (!value || value < 0) return 0
   return Math.ceil(value / base) * base
+}
+
+/** Dinero recibido de la reserva. Las viejas no lo guardaban: se deduce de su restante. */
+export function receivedOf(r: Pick<Reservation, 'senaRecibida' | 'totalBruto' | 'restante'>): number {
+  return r.senaRecibida ?? Math.max(0, (r.totalBruto || 0) - (r.restante || 0))
+}
+
+/** Pendiente cuyo vencimiento ya pasó (no se informa como pendiente activa). */
+export function isPendingExpired(
+  r: Pick<Reservation, 'status' | 'pendingExpiresAt' | 'pendingNoExpiry'>,
+  now: Date = new Date(),
+): boolean {
+  return r.status === 'PENDIENTE' && !r.pendingNoExpiry && !!r.pendingExpiresAt && new Date(r.pendingExpiresAt) <= now
+}
+
+/** Texto del vencimiento de una pendiente: "vence 01/12 18:00", "vencida" o '' (sin vencimiento). */
+export function pendingExpiryLabel(r: Pick<Reservation, 'status' | 'pendingExpiresAt' | 'pendingNoExpiry'>): string {
+  if (r.status !== 'PENDIENTE' || r.pendingNoExpiry || !r.pendingExpiresAt) return ''
+  return isPendingExpired(r) ? 'vencida' : `vence ${formatExpiry(r.pendingExpiresAt)}`
+}
+
+/** "2026-12-01T18:00" -> "01/12 18:00" */
+export function formatExpiry(v: string): string {
+  return v ? `${v.slice(8, 10)}/${v.slice(5, 7)} ${v.slice(11, 16)}` : ''
+}
+
+/** Importes base en USD de una estadía (los de quoteStay en availability.ts). */
+export interface UsdLines {
+  lodging: number
+  cleaning: number
+  service: number
+  pets: number
+  garage: number // 0 si no se pidió cochera
+  deposit: number
+  /** Total a pagar en USD (estadía + cochera pedida): el que se cotizó. */
+  total: number
+}
+
+export interface BookingAmounts {
+  valorNoches: number
+  cargos: number // limpieza + servicio
+  mascotasValue: number
+  cocheraValue: number
+  garantia: number
+}
+
+/**
+ * Pasa los importes base (USD) a la moneda de la reserva. En pesos, con la cotización
+ * dada (null = falta la cotización). Cada cargo se redondea por separado y el valor de
+ * las noches absorbe el redondeo, así el Total BRUTO es exactamente el total cotizado
+ * (round(total × cotización)) y la seña da lo mismo que en Ver detalle.
+ */
+export function toBookingAmounts(l: UsdLines, currency: string, usdArs: number | null): BookingAmounts | null {
+  const conv = currency === 'PESOS'
+    ? (usdArs ? (v: number) => Math.round(v * usdArs) : null)
+    : (v: number) => Math.round(v * 100) / 100
+  if (!conv) return null
+  const cargos = conv(l.cleaning + l.service)
+  const mascotasValue = conv(l.pets)
+  const cocheraValue = conv(l.garage)
+  const valorNoches = Math.round((conv(l.total) - cargos - mascotasValue - cocheraValue) * 100) / 100
+  return { valorNoches, cargos, mascotasValue, cocheraValue, garantia: conv(l.deposit) }
 }
 
 // Base de redondeo de la seña según la moneda: pesos a los $1.000, dólares a los US$10.

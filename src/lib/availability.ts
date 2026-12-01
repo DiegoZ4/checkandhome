@@ -8,7 +8,8 @@
 // - Una noche está ocupada si hay una reserva CONFIRMADA del departamento o si la oficina
 //   la cerró en el calendario (Cerrado / Cerrado 24hs: uso de dueños, arreglos, etc.).
 //   Para ofrecer la estadía, todas las noches tienen que estar libres.
-// - Las reservas PENDIENTES no ocupan noches: sólo se informa cuántas se superponen.
+// - Las reservas PENDIENTES no ocupan noches: sólo se informa cuántas se superponen
+//   (las vencidas no se cuentan).
 // - Precios base en USD: la tarifa de cada noche es la cargada en el calendario.
 // - Cargos por estadía (una sola vez): limpieza y servicio de check-in/out según las
 //   categorías del departamento, y mascotas (precio por mascota × cantidad).
@@ -18,7 +19,7 @@
 // - Pesos: equivalente con la cotización vigente del sistema (USD 1 = ARS rate).
 
 import { addDays, dateKey, getEntry, getEntryStatus, type RatesMap } from './rates'
-import type { Reservation } from './reservations'
+import { isPendingExpired, type Reservation } from './reservations'
 import type { Property } from './properties'
 import type { ChargeCategory, PetCharge } from './chargeCategories'
 
@@ -94,7 +95,7 @@ const overlaps = (aIn: string, aOut: string, bIn: string, bOut: string) => aIn <
  * Pasa un importe a USD. ARS se divide por la cotización; si falta la cotización
  * devuelve null (el que llama marca la cotización como incompleta).
  */
-function toUsd(amount: number, currency: string | undefined, usdArs: number | null): number | null {
+export function toUsd(amount: number, currency: string | undefined, usdArs: number | null): number | null {
   if (!amount) return 0
   if (currency === 'ARS') return usdArs ? amount / usdArs : null
   return amount
@@ -153,7 +154,7 @@ export function quoteStay(property: Property, req: StayRequest, data: Availabili
     else lodging += price
   }
   const pendingCount = data.reservations.filter(
-    r => r.status === 'PENDIENTE' && String(r.propertyId) === pid &&
+    r => r.status === 'PENDIENTE' && !isPendingExpired(r) && String(r.propertyId) === pid &&
       overlaps(req.checkIn, req.checkOut, r.checkInDate, r.checkOutDate),
   ).length
 

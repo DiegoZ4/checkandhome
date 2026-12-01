@@ -5,6 +5,10 @@ export const PROPERTIES_STORAGE_KEY = 'checkAndPointUnits'
 
 export type PropertyCategory = 'alojamiento' | 'cochera'
 
+// Ciudad de todas las propiedades (las zonas son barrios de Mar del Plata). Se usa en
+// las cotizaciones que se copian para el huésped ("Centro · Mar del Plata").
+export const CITY = 'Mar del Plata'
+
 export const ZONAS = [
   'Centro',
   'Güemes',

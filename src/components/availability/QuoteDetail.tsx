@@ -1,7 +1,12 @@
 'use client'
 
-import { useState } from 'react'
-import { ArrowLeft, Calendar, CheckCircle2, Home, MapPin, ShieldCheck } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { useRouter } from 'next/navigation'
+import { ArrowLeft, Calendar, CalendarPlus, Check, CheckCircle2, ChevronLeft, ChevronRight, Copy, Home, Images, MapPin, ShieldCheck, X } from 'lucide-react'
+import { buildQuoteMessage, quotedTotal, senaAmount, type SenaPct } from '@/lib/quoteMessage'
+import { copyText } from '@/lib/reservationSummary'
+import { saveQuoteHandoff } from '@/lib/quoteHandoff'
+import { canCurrent } from '@/lib/permissions'
 import { AMENITIES, type Property } from '@/lib/properties'
 import { formatUnit, quoteStay, type AvailabilityData, type StayRequest, type Unit } from '@/lib/availability'
 import UnitToggle from './UnitToggle'
@@ -38,12 +43,69 @@ export default function QuoteDetail({ property: p, request, data, unit, onUnit, 
   onBack: () => void
 }) {
   const [garage, setGarage] = useState(!!request.garage)
-  const q = quoteStay(p, { ...request, garage }, data)
-  const money = (usd: number) => formatUnit(usd, unit, data.usdArs)
+  // Cotización del dólar del momento en que se abre la cotización: el equivalente en pesos
+  // corresponde a ese momento (si la cotización cambia después, esta no se mueve).
+  const [quotedAt] = useState(() => new Date())
+  const [frozenRate] = useState(() => data.usdArs)
+  const rate = frozenRate ?? data.usdArs
+  const quoteData = { ...data, usdArs: rate }
+  const q = quoteStay(p, { ...request, garage }, quoteData)
+  const money = (usd: number) => formatUnit(usd, unit, rate)
   const pets = request.pets ?? 0
   const guests = (request.adults ?? 1) + (request.minors ?? 0)
   const amenities = AMENITIES.filter(a => p.amenities?.[a.id]).map(a => a.name)
-  const photos = (p.photos || []).slice(0, 3)
+  const allPhotos = p.photos || []
+  const photos = allPhotos.slice(0, 3)
+  const [viewer, setViewer] = useState<number | null>(null) // foto ampliada (índice)
+
+  // Seña y copia de la cotización. La seña elegida se usará también al pasar al formulario.
+  const [senaPct, setSenaPct] = useState<SenaPct>(10)
+  const [copied, setCopied] = useState<'idle' | 'ok' | 'error'>('idle')
+  const canQuote = q.available && q.missingRates.length === 0 && !q.needsRate
+  const copyQuote = async () => {
+    const ok = await copyText(buildQuoteMessage(p, q, { ...request, garage }, senaPct, rate))
+    setCopied(ok ? 'ok' : 'error')
+    setTimeout(() => setCopied('idle'), 2500)
+  }
+
+  // Reservar: abre el formulario de reserva con la estadía y los importes de esta cotización.
+  // No ocupa las fechas hasta que se guarde la reserva.
+  const router = useRouter()
+  const [canBook] = useState(() => canCurrent('bookings.edit'))
+  const bookBlocked = !q.available ? 'El departamento no está libre toda la estadía.'
+    : q.missingRates.length ? 'Faltan tarifas en el calendario.'
+      : q.needsRate ? 'Falta la cotización del dólar.'
+        : !q.fitsGuests ? 'Supera la capacidad del departamento.'
+          : !q.acceptsPets ? 'El departamento no admite esas mascotas.'
+            : ''
+  const book = () => {
+    const ars = unit === 'ARS' && !!rate
+    saveQuoteHandoff({
+      propertyId: String(p.id),
+      checkIn: request.checkIn,
+      checkOut: request.checkOut,
+      adults: request.adults ?? 1,
+      minors: request.minors ?? 0,
+      pets,
+      garage: q.garage.requested,
+      unit: ars ? 'ARS' : 'USD',
+      usdArs: rate,
+      quotedAt: quotedAt.toISOString(),
+      usd: {
+        lodging: q.lodging,
+        cleaning: q.cleaning,
+        service: q.service,
+        pets: q.pets,
+        garage: q.garage.requested ? q.garage.amount : 0,
+        deposit: q.deposit,
+        total: quotedTotal(q),
+      },
+      senaPct,
+      senaAmount: senaAmount(quotedTotal(q), senaPct, ars ? rate : null),
+    })
+    router.push('/bookings/new?cotizacion=1')
+  }
+
   const facts = [
     p.maxGuests && `Hasta ${p.maxGuests} huéspedes`,
     p.ambientes && plural(Number(p.ambientes) || 0, 'ambiente', 'ambientes'),
@@ -57,7 +119,7 @@ export default function QuoteDetail({ property: p, request, data, unit, onUnit, 
         <button type="button" onClick={onBack} className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-gray-700">
           <ArrowLeft className="mr-2 h-4 w-4" /> Volver a resultados
         </button>
-        <UnitToggle value={unit} onChange={onUnit} disabledArs={!data.usdArs} />
+        <UnitToggle value={unit} onChange={onUnit} disabledArs={!rate} />
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
@@ -69,11 +131,30 @@ export default function QuoteDetail({ property: p, request, data, unit, onUnit, 
             {photos.length === 0 ? (
               <div className="col-span-3 row-span-2 flex items-center justify-center rounded-md bg-gray-100"><Home className="h-12 w-12 text-gray-300" /></div>
             ) : photos.map((src, i) => (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img key={src} src={src} alt={`${p.name} — foto ${i + 1}`}
-                className={`h-full w-full rounded-md object-cover ${i === 0 ? (photos.length === 1 ? 'col-span-3 row-span-2' : 'col-span-2 row-span-2') : photos.length === 2 ? 'row-span-2' : ''}`} />
+              <button
+                key={src}
+                type="button"
+                onClick={() => setViewer(i)}
+                aria-label={`Ampliar foto ${i + 1} de ${allPhotos.length}`}
+                className={`relative overflow-hidden rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 ${
+                  i === 0 ? (photos.length === 1 ? 'col-span-3 row-span-2' : 'col-span-2 row-span-2') : photos.length === 2 ? 'row-span-2' : ''
+                }`}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={src} alt={`${p.name} — foto ${i + 1}`} className="h-full w-full object-cover transition-transform hover:scale-105" />
+                {i === photos.length - 1 && allPhotos.length > photos.length && (
+                  <span className="absolute inset-0 flex items-center justify-center bg-black/50 text-lg font-semibold text-white">
+                    +{allPhotos.length - photos.length} fotos
+                  </span>
+                )}
+              </button>
             ))}
           </div>
+          {allPhotos.length > 0 && (
+            <button type="button" onClick={() => setViewer(0)} className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-indigo-600 hover:text-indigo-800">
+              <Images className="h-4 w-4" /> Ver {allPhotos.length === 1 ? 'la foto' : `las ${allPhotos.length} fotos`}
+            </button>
+          )}
           {facts.length > 0 && <p className="mt-4 text-sm font-semibold text-gray-900">{facts.join(' · ')}</p>}
           {amenities.length > 0 && <p className="mt-1 text-sm text-gray-600">{amenities.join(' · ')}</p>}
           {p.description && <p className="mt-3 text-sm text-gray-600 whitespace-pre-line">{p.description}</p>}
@@ -146,6 +227,23 @@ export default function QuoteDetail({ property: p, request, data, unit, onUnit, 
                 )}
               </div>
             )}
+
+            {/* Seña que debería hacer el huésped (sobre el total cotizado, con la regla de la reserva) */}
+            <div className="flex items-center justify-between gap-4 py-2 text-sm text-gray-700">
+              <label htmlFor="sena-pct" className="flex items-center gap-2">
+                Seña para reservar
+                <select id="sena-pct" value={senaPct} onChange={e => setSenaPct(Number(e.target.value) as SenaPct)}
+                  className="rounded-md border-gray-300 py-1 text-sm text-black focus:border-indigo-500 focus:ring-indigo-500">
+                  <option value={10}>10 %</option>
+                  <option value={20}>20 %</option>
+                </select>
+              </label>
+              <span className="whitespace-nowrap font-medium">
+                {unit === 'ARS' && rate
+                  ? `$ ${senaAmount(quotedTotal(q), senaPct, rate).toLocaleString('es-AR')}`
+                  : `USD ${senaAmount(quotedTotal(q), senaPct, null).toLocaleString('es-AR')}`}
+              </span>
+            </div>
           </div>
           )}
 
@@ -159,10 +257,54 @@ export default function QuoteDetail({ property: p, request, data, unit, onUnit, 
             </div>
           )}
 
+          {/* Tipo de cambio: el precio base es en USD; en pesos se informa la cotización aplicada. */}
+          <p className="mt-3 text-xs text-gray-500">
+            {unit === 'ARS' && rate ? (
+              <>
+                Tipo de cambio aplicado: <b className="text-gray-700">USD 1 = ARS {rate.toLocaleString('es-AR', { maximumFractionDigits: 2 })}</b>
+                {' '}· cotización del {quotedAt.toLocaleString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}.
+                {' '}Precio base en dólares.
+              </>
+            ) : (
+              'Precios en dólares (USD).'
+            )}
+          </p>
+
           {q.available && (
             <p className="mt-3 flex items-center gap-2 rounded-md bg-green-50 px-3 py-2 text-sm font-medium text-green-700">
               <CheckCircle2 className="h-4 w-4" /> Disponible en las fechas seleccionadas
             </p>
+          )}
+
+          {/* Copiar la propuesta para WhatsApp (sin datos del titular). Las fechas quedan
+              libres hasta que se confirme la reserva. */}
+          {canQuote && (
+            <button
+              type="button"
+              onClick={copyQuote}
+              className={`mt-3 inline-flex w-full items-center justify-center gap-2 rounded-md border px-4 py-2 text-sm font-medium ${
+                copied === 'ok' ? 'border-green-600 bg-green-50 text-green-700'
+                  : copied === 'error' ? 'border-red-600 text-red-700'
+                    : 'border-indigo-600 text-indigo-600 hover:bg-indigo-50'
+              }`}
+            >
+              {copied === 'ok' ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+              {copied === 'ok' ? 'Cotización copiada' : copied === 'error' ? 'No se pudo copiar' : 'Copiar cotización'}
+            </button>
+          )}
+          {canBook && (
+            <>
+              <button
+                type="button"
+                onClick={book}
+                disabled={!!bookBlocked}
+                title={bookBlocked || undefined}
+                className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <CalendarPlus className="h-4 w-4" /> Reservar
+              </button>
+              {bookBlocked && <p className="mt-1 text-xs text-gray-500">No se puede reservar: {bookBlocked.charAt(0).toLowerCase() + bookBlocked.slice(1)}</p>}
+            </>
           )}
           {q.pendingCount > 0 && (
             <p className="mt-2 text-xs text-amber-700">
@@ -170,6 +312,45 @@ export default function QuoteDetail({ property: p, request, data, unit, onUnit, 
             </p>
           )}
         </section>
+      </div>
+
+      {viewer !== null && allPhotos.length > 0 && (
+        <PhotoViewer photos={allPhotos} index={viewer} name={p.name} onIndex={setViewer} onClose={() => setViewer(null)} />
+      )}
+    </div>
+  )
+}
+
+/** Galería ampliada: anterior / siguiente (también con las flechas del teclado), Escape cierra. */
+function PhotoViewer({ photos, index, name, onIndex, onClose }: {
+  photos: string[]; index: number; name: string; onIndex: (i: number) => void; onClose: () => void
+}) {
+  const go = (d: number) => onIndex((index + d + photos.length) % photos.length)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+      else if (e.key === 'ArrowRight') onIndex((index + 1) % photos.length)
+      else if (e.key === 'ArrowLeft') onIndex((index - 1 + photos.length) % photos.length)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [index, photos.length, onIndex, onClose])
+
+  return (
+    <div role="dialog" aria-modal="true" aria-label={`Fotos de ${name}`}
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/90 p-4"
+      onMouseDown={e => e.target === e.currentTarget && onClose()}>
+      <button type="button" onClick={onClose} aria-label="Cerrar" className="absolute right-4 top-4 rounded-full p-2 text-white hover:bg-white/10">
+        <X className="h-6 w-6" />
+      </button>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={photos[index]} alt={`${name} — foto ${index + 1}`} className="max-h-[80vh] max-w-full rounded-md object-contain" />
+      <div className="mt-4 flex items-center gap-6 text-white">
+        <button type="button" onClick={() => go(-1)} disabled={photos.length < 2} aria-label="Foto anterior"
+          className="rounded-full p-2 hover:bg-white/10 disabled:opacity-30"><ChevronLeft className="h-6 w-6" /></button>
+        <span className="text-sm">{index + 1} / {photos.length}</span>
+        <button type="button" onClick={() => go(1)} disabled={photos.length < 2} aria-label="Foto siguiente"
+          className="rounded-full p-2 hover:bg-white/10 disabled:opacity-30"><ChevronRight className="h-6 w-6" /></button>
       </div>
     </div>
   )

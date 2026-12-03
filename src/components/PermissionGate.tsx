@@ -20,7 +20,7 @@ export default function PermissionGate({ children }: { children: React.ReactNode
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <Navbar title="Check and Point" />
+      <Navbar title="Check and Home" />
       <div className="max-w-md mx-auto px-4 py-16 text-center">
         <ShieldAlert className="h-12 w-12 text-amber-500 mx-auto" />
         <h1 className="mt-4 text-xl font-semibold text-gray-900">No tenés acceso a esta sección</h1>

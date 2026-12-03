@@ -1,4 +1,4 @@
-// Base de datos de Check and Point.
+// Base de datos de Check and Home.
 //
 // Las tablas reflejan los datos que realmente usa la UI (src/lib/properties.ts,
 // rates.ts, reservations.ts, y las páginas de gastos/inventario/usuarios).
@@ -286,4 +286,25 @@ model Video {
 
   @@index([reservationId])
   @@map("videos")
+}
+
+// Historial de la cotización del dólar (Configuración → Cotización del dólar): cada lectura
+// de la fuente (automática cada 30 minutos o con «Actualizar ahora»), cada consulta fallida y
+// cada cambio de criterio / carga manual hecho por administración.
+model ExchangeRateHistory {
+  id          Int       @id @default(autoincrement())
+  at          DateTime  @default(now()) // momento del registro
+  kind        String // lectura | actualizacion | fallida | criterio | manual
+  sourceAt    DateTime? // última lectura correcta de la fuente al momento del registro
+  oficialBuy  Float?
+  oficialSell Float?
+  blueBuy     Float?
+  blueSell    Float?
+  mode        String // oficial | blue | manual (origen aplicado)
+  rule        String // avg | buy | sell (criterio; no aplica a manual)
+  rate        Float? // pesos por USD 1 vigentes después del registro
+  userEmail   String? // quién cambió el criterio / cargó el valor manual
+
+  @@index([at])
+  @@map("exchange_rate_history")
 }

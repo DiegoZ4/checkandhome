@@ -323,6 +323,21 @@ exports.Prisma.VideoScalarFieldEnum = {
   createdAt: 'createdAt'
 };
 
+exports.Prisma.ExchangeRateHistoryScalarFieldEnum = {
+  id: 'id',
+  at: 'at',
+  kind: 'kind',
+  sourceAt: 'sourceAt',
+  oficialBuy: 'oficialBuy',
+  oficialSell: 'oficialSell',
+  blueBuy: 'blueBuy',
+  blueSell: 'blueSell',
+  mode: 'mode',
+  rule: 'rule',
+  rate: 'rate',
+  userEmail: 'userEmail'
+};
+
 exports.Prisma.SortOrder = {
   asc: 'asc',
   desc: 'desc'
@@ -365,7 +380,8 @@ exports.Prisma.ModelName = {
   ChargeCategory: 'ChargeCategory',
   AppSetting: 'AppSetting',
   Photo: 'Photo',
-  Video: 'Video'
+  Video: 'Video',
+  ExchangeRateHistory: 'ExchangeRateHistory'
 };
 
 /**

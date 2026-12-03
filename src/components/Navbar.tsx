@@ -2,11 +2,12 @@
 
 import { useState, useEffect, useRef } from 'react'
 import {
-  Menu, X, LogOut, Home, Users, Calendar, CalendarRange, Building2, BarChart3, ChevronRight,
+  Menu, X, LogOut, Home, Users, Calendar, CalendarRange, Building2, BarChart3, ChevronRight, DollarSign,
 } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { can, permissionForPath, userTypeOf } from '@/lib/permissions'
+import ExchangeRateBadge from './ExchangeRateBadge'
 
 interface User {
   email: string;
@@ -60,6 +61,7 @@ const MENU_ITEMS: {
       { label: 'Categorías', href: '/units/categories' },
     ],
   },
+  { label: 'Cotización del dólar', href: '/settings/dolar', icon: DollarSign },
   // { label: 'Cocheras', href: '/units/list?category=cochera', icon: Car },
   // { label: 'Administración', href: '/expenses', icon: Receipt },
   // { label: 'Compras', href: '/inventory', icon: Package },
@@ -67,7 +69,7 @@ const MENU_ITEMS: {
   // { label: 'Configuración', href: '/settings', icon: Settings },
 ]
 
-export default function Navbar({ title = "Check and Point" }: NavbarProps) {
+export default function Navbar({ title = "Check and Home" }: NavbarProps) {
   const [user, setUser] = useState<User | null>(null)
   const [isLoggedIn, setIsLoggedIn] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -157,7 +159,7 @@ export default function Navbar({ title = "Check and Point" }: NavbarProps) {
           <div className="flex justify-between items-center py-5">
             <Link href="/" className="flex items-center">
               <Building2 className="h-8 w-8 text-indigo-600" />
-              <span className="ml-3 text-xl font-bold text-gray-900">Check and Point</span>
+              <span className="ml-3 text-xl font-bold text-gray-900">Check and Home</span>
             </Link>
             <nav className="flex space-x-6 text-sm">
               <Link href="/" className="text-gray-500 hover:text-gray-700">Inicio</Link>
@@ -182,9 +184,11 @@ export default function Navbar({ title = "Check and Point" }: NavbarProps) {
             >
               <Menu className="h-6 w-6" />
             </button>
+            {/* Cotización del dólar (se actualiza sola cada 30 minutos). En pantallas chicas, en el menú. */}
+            <ExchangeRateBadge className="hidden lg:inline-flex absolute left-16" />
 
             <h1 className="absolute left-1/2 -translate-x-1/2 text-2xl font-semibold text-gray-800 whitespace-nowrap">
-              Check and Point
+              Check and Home
             </h1>
 
             <div className="flex items-center gap-3">
@@ -225,6 +229,9 @@ export default function Navbar({ title = "Check and Point" }: NavbarProps) {
                 <p className="text-sm font-medium text-gray-700">{user.role}</p>
               </div>
             )}
+            <div className="px-6 py-3 border-b border-gray-100 lg:hidden">
+              <ExchangeRateBadge className="inline-flex" />
+            </div>
 
             <nav className="flex-1 overflow-y-auto px-4 py-4 space-y-2">
               {visibleMenu.map((item) => {

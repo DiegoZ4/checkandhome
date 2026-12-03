@@ -19,10 +19,12 @@ import {
 } from '@/lib/properties'
 import { uploadPhotos } from '@/lib/photoUpload'
 import TimeSelect from '@/components/TimeSelect'
+import { useExchangeRate } from '@/lib/exchangeRate'
 import {
   loadChargeCategories,
   loadPetCharge,
   categoryLabel,
+  convertMoney,
   formatMoney,
   ChargeCategory,
   ChargeCategoryType,
@@ -170,9 +172,21 @@ function AlojamientoForm() {
     })
   }
 
-  // Limpieza / Servicio: se elige una categoría ya cargada (de la moneda de los cargos).
+  // Limpieza / Servicio: se elige una categoría ya cargada, de cualquier moneda (primero las
+  // de la moneda de los cargos). Las de la otra moneda muestran el equivalente con la
+  // cotización vigente del dólar; el alojamiento cobra siempre el precio vigente de la categoría.
+  const { info: rateInfo } = useExchangeRate()
+  const usdArs = rateInfo?.rate ?? null
   const categoriesOf = (type: ChargeCategoryType) =>
-    chargeCategories.filter(c => c.type === type && c.currency === data.chargesCurrency)
+    chargeCategories
+      .filter(c => c.type === type)
+      .sort((a, b) => Number(b.currency === data.chargesCurrency) - Number(a.currency === data.chargesCurrency))
+  /** "≈ $ 16.050" en la moneda de los cargos, si el importe está en la otra moneda ('' si no). */
+  const equivalent = (amount: number, currency: string) => {
+    if (currency === data.chargesCurrency) return ''
+    const v = convertMoney(amount, currency, data.chargesCurrency, usdArs)
+    return v === null ? 'sin cotización del dólar' : `≈ ${formatMoney(data.chargesCurrency, v)}`
+  }
   const selectedCategory = (type: ChargeCategoryType) =>
     categoriesOf(type).find(c => String(c.id) === data.charges[`${type}CategoryId`])
   // Mascotas: precio por mascota y por estadía de Categorías → Mascotas (no se edita acá).
@@ -187,13 +201,10 @@ function AlojamientoForm() {
     if (errors[`charge_${type}`]) setErrors(prev => ({ ...prev, [`charge_${type}`]: '' }))
   }
 
-  // Al cambiar la moneda, las categorías elegidas (de la otra moneda) dejan de valer.
+  // La moneda de los cargos sólo cambia cómo se muestran los equivalentes: las categorías
+  // elegidas se mantienen.
   const changeCurrency = (currency: string) => {
-    setData(prev => ({
-      ...prev,
-      chargesCurrency: currency,
-      charges: { ...prev.charges, limpiezaCategoryId: '', servicioCategoryId: '', limpieza: '', servicio: '' },
-    }))
+    setData(prev => ({ ...prev, chargesCurrency: currency }))
   }
 
   const handleChargeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -308,6 +319,8 @@ function AlojamientoForm() {
           ...data.charges,
           limpieza: String(selectedCategory('limpieza')?.amount ?? ''),
           servicio: String(selectedCategory('servicio')?.amount ?? ''),
+          limpiezaCurrency: selectedCategory('limpieza')?.currency,
+          servicioCurrency: selectedCategory('servicio')?.currency,
           mascotas: petPrice,
         },
         wifiNetwork: data.wifiNetwork.trim(),
@@ -355,7 +368,7 @@ function AlojamientoForm() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <Navbar title="Propiedades - Check and Point" />
+      <Navbar title="Propiedades - Check and Home" />
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {/* Header */}
         <div className="mb-8">
@@ -591,7 +604,10 @@ function AlojamientoForm() {
                   </select>
                 </div>
               </div>
-              <p className="text-xs text-gray-500 mb-6">Limpieza, Servicio y Depósito son obligatorios. Mascotas, Cochera y Depósito joven solo si la comodidad está seleccionada.</p>
+              <p className="text-xs text-gray-500 mb-6">
+                Limpieza, Servicio y Depósito son obligatorios. Mascotas, Cochera y Depósito joven solo si la comodidad está seleccionada.
+                Las categorías en otra moneda se convierten con la cotización vigente del dólar{usdArs ? ` (USD 1 = ${formatMoney('ARS', usdArs)})` : ''}. Cochera y depósitos van en USD.
+              </p>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 {/* Limpieza / Servicio: categorías ya cargadas (de la moneda elegida) */}
                 {(['limpieza', 'servicio'] as const).map(type => {
@@ -609,14 +625,23 @@ function AlojamientoForm() {
                         className={`mt-1 ${inputClass(`charge_${type}`)}`}
                       >
                         <option value="">Seleccionar categoría</option>
-                        {options.map(c => <option key={c.id} value={String(c.id)}>{categoryLabel(c)}</option>)}
+                        {options.map(c => {
+                          const eq = equivalent(c.amount, c.currency)
+                          return <option key={c.id} value={String(c.id)}>{categoryLabel(c)}{eq && ` (${eq})`}</option>
+                        })}
                       </select>
                       {errors[`charge_${type}`] ? (
                         <p className="mt-2 text-sm text-red-600">{errors[`charge_${type}`]}</p>
                       ) : options.length === 0 ? (
                         <p className="mt-1 text-xs text-amber-600">
-                          No hay categorías de {type} en {data.chargesCurrency}.{' '}
+                          No hay categorías de {type}.{' '}
                           <Link href={`/units/categories/${type}`} className="underline">Cargarlas en Categorías</Link>
+                        </p>
+                      ) : selectedCategory(type) && equivalent(selectedCategory(type)!.amount, selectedCategory(type)!.currency) ? (
+                        <p className="mt-1 text-xs text-gray-500">
+                          {formatMoney(selectedCategory(type)!.currency, selectedCategory(type)!.amount)}{' '}
+                          {equivalent(selectedCategory(type)!.amount, selectedCategory(type)!.currency)} con la cotización vigente.
+                          Se recalcula con la cotización del día.
                         </p>
                       ) : (
                         <p className="mt-1 text-xs text-gray-500">Seleccioná una de las categorías ya cargadas.</p>
@@ -651,7 +676,8 @@ function AlojamientoForm() {
                     <p className="mt-2 text-sm text-red-600">{errors.charge_mascotas}</p>
                   ) : (
                     <p className="mt-1 text-xs text-gray-500">
-                      Precio por mascota y por estadía. Se carga automáticamente
+                      Precio por mascota y por estadía
+                      {petPrice && equivalent(parseFloat(petPrice) || 0, petCharge.currency) && ` (${equivalent(parseFloat(petPrice) || 0, petCharge.currency)})`}. Se carga automáticamente
                       {!petPrice && <> (<Link href="/units/categories" className="underline">cargarlo en Categorías → Mascotas</Link>)</>}.
                     </p>
                   )}
@@ -664,18 +690,27 @@ function AlojamientoForm() {
                 ].map(({ key, label, disabled }) => (
                   <div key={key}>
                     <label htmlFor={key} className="block text-sm font-medium text-gray-700">{label}</label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      id={key}
-                      name={key}
-                      value={data.charges[key as keyof typeof data.charges]}
-                      onChange={handleChargeChange}
-                      disabled={disabled}
-                      className={`mt-1 ${inputClass(`charge_${key}`)} disabled:bg-gray-100 disabled:cursor-not-allowed`}
-                      placeholder={disabled ? 'Selecciona "Jóvenes" en Comodidades' : '0.00'}
-                    />
+                    {/* Cochera y depósitos: siempre en USD */}
+                    <div className="relative mt-1">
+                      <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-sm font-medium text-gray-500">USD</span>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        id={key}
+                        name={key}
+                        value={data.charges[key as keyof typeof data.charges] ?? ''}
+                        onChange={handleChargeChange}
+                        disabled={disabled}
+                        className={`${inputClass(`charge_${key}`)} pl-12 disabled:bg-gray-100 disabled:cursor-not-allowed`}
+                        placeholder={disabled ? 'Selecciona "Jóvenes" en Comodidades' : '0.00'}
+                      />
+                    </div>
+                    {!disabled && !!usdArs && Number(data.charges[key as keyof typeof data.charges]) > 0 && (
+                      <p className="mt-1 text-xs text-gray-500">
+                        ≈ {formatMoney('ARS', Math.round(Number(data.charges[key as keyof typeof data.charges]) * usdArs))} con la cotización vigente
+                      </p>
+                    )}
                     {errors[`charge_${key}`] && <p className="mt-2 text-sm text-red-600">{errors[`charge_${key}`]}</p>}
                   </div>
                 ))}
@@ -946,7 +981,7 @@ function CocheraForm() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <Navbar title="Propiedades - Check and Point" />
+      <Navbar title="Propiedades - Check and Home" />
       <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <div className="mb-8">
           <Link

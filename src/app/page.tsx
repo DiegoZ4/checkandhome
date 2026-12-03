@@ -35,7 +35,7 @@ export default function Home() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center justify-center py-5">
             <Building2 className="h-7 w-7 text-indigo-600" />
-            <span className="ml-3 text-2xl font-semibold text-gray-800">Check and Point</span>
+            <span className="ml-3 text-2xl font-semibold text-gray-800">Check and Home</span>
           </div>
         </div>
       </header>

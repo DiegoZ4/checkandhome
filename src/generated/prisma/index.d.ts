@@ -68,6 +68,11 @@ export type Photo = $Result.DefaultSelection<Prisma.$PhotoPayload>
  * 
  */
 export type Video = $Result.DefaultSelection<Prisma.$VideoPayload>
+/**
+ * Model ExchangeRateHistory
+ * 
+ */
+export type ExchangeRateHistory = $Result.DefaultSelection<Prisma.$ExchangeRateHistoryPayload>
 
 /**
  * ##  Prisma Client ʲˢ
@@ -295,6 +300,16 @@ export class PrismaClient<
     * ```
     */
   get video(): Prisma.VideoDelegate<ExtArgs, ClientOptions>;
+
+  /**
+   * `prisma.exchangeRateHistory`: Exposes CRUD operations for the **ExchangeRateHistory** model.
+    * Example usage:
+    * ```ts
+    * // Fetch zero or more ExchangeRateHistories
+    * const exchangeRateHistories = await prisma.exchangeRateHistory.findMany()
+    * ```
+    */
+  get exchangeRateHistory(): Prisma.ExchangeRateHistoryDelegate<ExtArgs, ClientOptions>;
 }
 
 export namespace Prisma {
@@ -739,7 +754,8 @@ export namespace Prisma {
     ChargeCategory: 'ChargeCategory',
     AppSetting: 'AppSetting',
     Photo: 'Photo',
-    Video: 'Video'
+    Video: 'Video',
+    ExchangeRateHistory: 'ExchangeRateHistory'
   };
 
   export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -755,7 +771,7 @@ export namespace Prisma {
       omit: GlobalOmitOptions
     }
     meta: {
-      modelProps: "user" | "property" | "reservation" | "rateEntry" | "ratePlan" | "expense" | "inventoryItem" | "chargeCategory" | "appSetting" | "photo" | "video"
+      modelProps: "user" | "property" | "reservation" | "rateEntry" | "ratePlan" | "expense" | "inventoryItem" | "chargeCategory" | "appSetting" | "photo" | "video" | "exchangeRateHistory"
       txIsolationLevel: Prisma.TransactionIsolationLevel
     }
     model: {
@@ -1573,6 +1589,80 @@ export namespace Prisma {
           }
         }
       }
+      ExchangeRateHistory: {
+        payload: Prisma.$ExchangeRateHistoryPayload<ExtArgs>
+        fields: Prisma.ExchangeRateHistoryFieldRefs
+        operations: {
+          findUnique: {
+            args: Prisma.ExchangeRateHistoryFindUniqueArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$ExchangeRateHistoryPayload> | null
+          }
+          findUniqueOrThrow: {
+            args: Prisma.ExchangeRateHistoryFindUniqueOrThrowArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$ExchangeRateHistoryPayload>
+          }
+          findFirst: {
+            args: Prisma.ExchangeRateHistoryFindFirstArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$ExchangeRateHistoryPayload> | null
+          }
+          findFirstOrThrow: {
+            args: Prisma.ExchangeRateHistoryFindFirstOrThrowArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$ExchangeRateHistoryPayload>
+          }
+          findMany: {
+            args: Prisma.ExchangeRateHistoryFindManyArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$ExchangeRateHistoryPayload>[]
+          }
+          create: {
+            args: Prisma.ExchangeRateHistoryCreateArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$ExchangeRateHistoryPayload>
+          }
+          createMany: {
+            args: Prisma.ExchangeRateHistoryCreateManyArgs<ExtArgs>
+            result: BatchPayload
+          }
+          createManyAndReturn: {
+            args: Prisma.ExchangeRateHistoryCreateManyAndReturnArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$ExchangeRateHistoryPayload>[]
+          }
+          delete: {
+            args: Prisma.ExchangeRateHistoryDeleteArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$ExchangeRateHistoryPayload>
+          }
+          update: {
+            args: Prisma.ExchangeRateHistoryUpdateArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$ExchangeRateHistoryPayload>
+          }
+          deleteMany: {
+            args: Prisma.ExchangeRateHistoryDeleteManyArgs<ExtArgs>
+            result: BatchPayload
+          }
+          updateMany: {
+            args: Prisma.ExchangeRateHistoryUpdateManyArgs<ExtArgs>
+            result: BatchPayload
+          }
+          updateManyAndReturn: {
+            args: Prisma.ExchangeRateHistoryUpdateManyAndReturnArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$ExchangeRateHistoryPayload>[]
+          }
+          upsert: {
+            args: Prisma.ExchangeRateHistoryUpsertArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$ExchangeRateHistoryPayload>
+          }
+          aggregate: {
+            args: Prisma.ExchangeRateHistoryAggregateArgs<ExtArgs>
+            result: $Utils.Optional<AggregateExchangeRateHistory>
+          }
+          groupBy: {
+            args: Prisma.ExchangeRateHistoryGroupByArgs<ExtArgs>
+            result: $Utils.Optional<ExchangeRateHistoryGroupByOutputType>[]
+          }
+          count: {
+            args: Prisma.ExchangeRateHistoryCountArgs<ExtArgs>
+            result: $Utils.Optional<ExchangeRateHistoryCountAggregateOutputType> | number
+          }
+        }
+      }
     }
   } & {
     other: {
@@ -1692,6 +1782,7 @@ export namespace Prisma {
     appSetting?: AppSettingOmit
     photo?: PhotoOmit
     video?: VideoOmit
+    exchangeRateHistory?: ExchangeRateHistoryOmit
   }
 
   /* Types for Logging */
@@ -14582,6 +14673,1144 @@ export namespace Prisma {
 
 
   /**
+   * Model ExchangeRateHistory
+   */
+
+  export type AggregateExchangeRateHistory = {
+    _count: ExchangeRateHistoryCountAggregateOutputType | null
+    _avg: ExchangeRateHistoryAvgAggregateOutputType | null
+    _sum: ExchangeRateHistorySumAggregateOutputType | null
+    _min: ExchangeRateHistoryMinAggregateOutputType | null
+    _max: ExchangeRateHistoryMaxAggregateOutputType | null
+  }
+
+  export type ExchangeRateHistoryAvgAggregateOutputType = {
+    id: number | null
+    oficialBuy: number | null
+    oficialSell: number | null
+    blueBuy: number | null
+    blueSell: number | null
+    rate: number | null
+  }
+
+  export type ExchangeRateHistorySumAggregateOutputType = {
+    id: number | null
+    oficialBuy: number | null
+    oficialSell: number | null
+    blueBuy: number | null
+    blueSell: number | null
+    rate: number | null
+  }
+
+  export type ExchangeRateHistoryMinAggregateOutputType = {
+    id: number | null
+    at: Date | null
+    kind: string | null
+    sourceAt: Date | null
+    oficialBuy: number | null
+    oficialSell: number | null
+    blueBuy: number | null
+    blueSell: number | null
+    mode: string | null
+    rule: string | null
+    rate: number | null
+    userEmail: string | null
+  }
+
+  export type ExchangeRateHistoryMaxAggregateOutputType = {
+    id: number | null
+    at: Date | null
+    kind: string | null
+    sourceAt: Date | null
+    oficialBuy: number | null
+    oficialSell: number | null
+    blueBuy: number | null
+    blueSell: number | null
+    mode: string | null
+    rule: string | null
+    rate: number | null
+    userEmail: string | null
+  }
+
+  export type ExchangeRateHistoryCountAggregateOutputType = {
+    id: number
+    at: number
+    kind: number
+    sourceAt: number
+    oficialBuy: number
+    oficialSell: number
+    blueBuy: number
+    blueSell: number
+    mode: number
+    rule: number
+    rate: number
+    userEmail: number
+    _all: number
+  }
+
+
+  export type ExchangeRateHistoryAvgAggregateInputType = {
+    id?: true
+    oficialBuy?: true
+    oficialSell?: true
+    blueBuy?: true
+    blueSell?: true
+    rate?: true
+  }
+
+  export type ExchangeRateHistorySumAggregateInputType = {
+    id?: true
+    oficialBuy?: true
+    oficialSell?: true
+    blueBuy?: true
+    blueSell?: true
+    rate?: true
+  }
+
+  export type ExchangeRateHistoryMinAggregateInputType = {
+    id?: true
+    at?: true
+    kind?: true
+    sourceAt?: true
+    oficialBuy?: true
+    oficialSell?: true
+    blueBuy?: true
+    blueSell?: true
+    mode?: true
+    rule?: true
+    rate?: true
+    userEmail?: true
+  }
+
+  export type ExchangeRateHistoryMaxAggregateInputType = {
+    id?: true
+    at?: true
+    kind?: true
+    sourceAt?: true
+    oficialBuy?: true
+    oficialSell?: true
+    blueBuy?: true
+    blueSell?: true
+    mode?: true
+    rule?: true
+    rate?: true
+    userEmail?: true
+  }
+
+  export type ExchangeRateHistoryCountAggregateInputType = {
+    id?: true
+    at?: true
+    kind?: true
+    sourceAt?: true
+    oficialBuy?: true
+    oficialSell?: true
+    blueBuy?: true
+    blueSell?: true
+    mode?: true
+    rule?: true
+    rate?: true
+    userEmail?: true
+    _all?: true
+  }
+
+  export type ExchangeRateHistoryAggregateArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Filter which ExchangeRateHistory to aggregate.
+     */
+    where?: ExchangeRateHistoryWhereInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
+     * 
+     * Determine the order of ExchangeRateHistories to fetch.
+     */
+    orderBy?: ExchangeRateHistoryOrderByWithRelationInput | ExchangeRateHistoryOrderByWithRelationInput[]
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
+     * 
+     * Sets the start position
+     */
+    cursor?: ExchangeRateHistoryWhereUniqueInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Take `±n` ExchangeRateHistories from the position of the cursor.
+     */
+    take?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Skip the first `n` ExchangeRateHistories.
+     */
+    skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Count returned ExchangeRateHistories
+    **/
+    _count?: true | ExchangeRateHistoryCountAggregateInputType
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Select which fields to average
+    **/
+    _avg?: ExchangeRateHistoryAvgAggregateInputType
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Select which fields to sum
+    **/
+    _sum?: ExchangeRateHistorySumAggregateInputType
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Select which fields to find the minimum value
+    **/
+    _min?: ExchangeRateHistoryMinAggregateInputType
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Select which fields to find the maximum value
+    **/
+    _max?: ExchangeRateHistoryMaxAggregateInputType
+  }
+
+  export type GetExchangeRateHistoryAggregateType<T extends ExchangeRateHistoryAggregateArgs> = {
+        [P in keyof T & keyof AggregateExchangeRateHistory]: P extends '_count' | 'count'
+      ? T[P] extends true
+        ? number
+        : GetScalarType<T[P], AggregateExchangeRateHistory[P]>
+      : GetScalarType<T[P], AggregateExchangeRateHistory[P]>
+  }
+
+
+
+
+  export type ExchangeRateHistoryGroupByArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    where?: ExchangeRateHistoryWhereInput
+    orderBy?: ExchangeRateHistoryOrderByWithAggregationInput | ExchangeRateHistoryOrderByWithAggregationInput[]
+    by: ExchangeRateHistoryScalarFieldEnum[] | ExchangeRateHistoryScalarFieldEnum
+    having?: ExchangeRateHistoryScalarWhereWithAggregatesInput
+    take?: number
+    skip?: number
+    _count?: ExchangeRateHistoryCountAggregateInputType | true
+    _avg?: ExchangeRateHistoryAvgAggregateInputType
+    _sum?: ExchangeRateHistorySumAggregateInputType
+    _min?: ExchangeRateHistoryMinAggregateInputType
+    _max?: ExchangeRateHistoryMaxAggregateInputType
+  }
+
+  export type ExchangeRateHistoryGroupByOutputType = {
+    id: number
+    at: Date
+    kind: string
+    sourceAt: Date | null
+    oficialBuy: number | null
+    oficialSell: number | null
+    blueBuy: number | null
+    blueSell: number | null
+    mode: string
+    rule: string
+    rate: number | null
+    userEmail: string | null
+    _count: ExchangeRateHistoryCountAggregateOutputType | null
+    _avg: ExchangeRateHistoryAvgAggregateOutputType | null
+    _sum: ExchangeRateHistorySumAggregateOutputType | null
+    _min: ExchangeRateHistoryMinAggregateOutputType | null
+    _max: ExchangeRateHistoryMaxAggregateOutputType | null
+  }
+
+  type GetExchangeRateHistoryGroupByPayload<T extends ExchangeRateHistoryGroupByArgs> = Prisma.PrismaPromise<
+    Array<
+      PickEnumerable<ExchangeRateHistoryGroupByOutputType, T['by']> &
+        {
+          [P in ((keyof T) & (keyof ExchangeRateHistoryGroupByOutputType))]: P extends '_count'
+            ? T[P] extends boolean
+              ? number
+              : GetScalarType<T[P], ExchangeRateHistoryGroupByOutputType[P]>
+            : GetScalarType<T[P], ExchangeRateHistoryGroupByOutputType[P]>
+        }
+      >
+    >
+
+
+  export type ExchangeRateHistorySelect<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
+    id?: boolean
+    at?: boolean
+    kind?: boolean
+    sourceAt?: boolean
+    oficialBuy?: boolean
+    oficialSell?: boolean
+    blueBuy?: boolean
+    blueSell?: boolean
+    mode?: boolean
+    rule?: boolean
+    rate?: boolean
+    userEmail?: boolean
+  }, ExtArgs["result"]["exchangeRateHistory"]>
+
+  export type ExchangeRateHistorySelectCreateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
+    id?: boolean
+    at?: boolean
+    kind?: boolean
+    sourceAt?: boolean
+    oficialBuy?: boolean
+    oficialSell?: boolean
+    blueBuy?: boolean
+    blueSell?: boolean
+    mode?: boolean
+    rule?: boolean
+    rate?: boolean
+    userEmail?: boolean
+  }, ExtArgs["result"]["exchangeRateHistory"]>
+
+  export type ExchangeRateHistorySelectUpdateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
+    id?: boolean
+    at?: boolean
+    kind?: boolean
+    sourceAt?: boolean
+    oficialBuy?: boolean
+    oficialSell?: boolean
+    blueBuy?: boolean
+    blueSell?: boolean
+    mode?: boolean
+    rule?: boolean
+    rate?: boolean
+    userEmail?: boolean
+  }, ExtArgs["result"]["exchangeRateHistory"]>
+
+  export type ExchangeRateHistorySelectScalar = {
+    id?: boolean
+    at?: boolean
+    kind?: boolean
+    sourceAt?: boolean
+    oficialBuy?: boolean
+    oficialSell?: boolean
+    blueBuy?: boolean
+    blueSell?: boolean
+    mode?: boolean
+    rule?: boolean
+    rate?: boolean
+    userEmail?: boolean
+  }
+
+  export type ExchangeRateHistoryOmit<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetOmit<"id" | "at" | "kind" | "sourceAt" | "oficialBuy" | "oficialSell" | "blueBuy" | "blueSell" | "mode" | "rule" | "rate" | "userEmail", ExtArgs["result"]["exchangeRateHistory"]>
+
+  export type $ExchangeRateHistoryPayload<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    name: "ExchangeRateHistory"
+    objects: {}
+    scalars: $Extensions.GetPayloadResult<{
+      id: number
+      at: Date
+      kind: string
+      sourceAt: Date | null
+      oficialBuy: number | null
+      oficialSell: number | null
+      blueBuy: number | null
+      blueSell: number | null
+      mode: string
+      rule: string
+      rate: number | null
+      userEmail: string | null
+    }, ExtArgs["result"]["exchangeRateHistory"]>
+    composites: {}
+  }
+
+  type ExchangeRateHistoryGetPayload<S extends boolean | null | undefined | ExchangeRateHistoryDefaultArgs> = $Result.GetResult<Prisma.$ExchangeRateHistoryPayload, S>
+
+  type ExchangeRateHistoryCountArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> =
+    Omit<ExchangeRateHistoryFindManyArgs, 'select' | 'include' | 'distinct' | 'omit'> & {
+      select?: ExchangeRateHistoryCountAggregateInputType | true
+    }
+
+  export interface ExchangeRateHistoryDelegate<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs, GlobalOmitOptions = {}> {
+    [K: symbol]: { types: Prisma.TypeMap<ExtArgs>['model']['ExchangeRateHistory'], meta: { name: 'ExchangeRateHistory' } }
+    /**
+     * Find zero or one ExchangeRateHistory that matches the filter.
+     * @param {ExchangeRateHistoryFindUniqueArgs} args - Arguments to find a ExchangeRateHistory
+     * @example
+     * // Get one ExchangeRateHistory
+     * const exchangeRateHistory = await prisma.exchangeRateHistory.findUnique({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     */
+    findUnique<T extends ExchangeRateHistoryFindUniqueArgs>(args: SelectSubset<T, ExchangeRateHistoryFindUniqueArgs<ExtArgs>>): Prisma__ExchangeRateHistoryClient<$Result.GetResult<Prisma.$ExchangeRateHistoryPayload<ExtArgs>, T, "findUnique", GlobalOmitOptions> | null, null, ExtArgs, GlobalOmitOptions>
+
+    /**
+     * Find one ExchangeRateHistory that matches the filter or throw an error with `error.code='P2025'`
+     * if no matches were found.
+     * @param {ExchangeRateHistoryFindUniqueOrThrowArgs} args - Arguments to find a ExchangeRateHistory
+     * @example
+     * // Get one ExchangeRateHistory
+     * const exchangeRateHistory = await prisma.exchangeRateHistory.findUniqueOrThrow({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     */
+    findUniqueOrThrow<T extends ExchangeRateHistoryFindUniqueOrThrowArgs>(args: SelectSubset<T, ExchangeRateHistoryFindUniqueOrThrowArgs<ExtArgs>>): Prisma__ExchangeRateHistoryClient<$Result.GetResult<Prisma.$ExchangeRateHistoryPayload<ExtArgs>, T, "findUniqueOrThrow", GlobalOmitOptions>, never, ExtArgs, GlobalOmitOptions>
+
+    /**
+     * Find the first ExchangeRateHistory that matches the filter.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {ExchangeRateHistoryFindFirstArgs} args - Arguments to find a ExchangeRateHistory
+     * @example
+     * // Get one ExchangeRateHistory
+     * const exchangeRateHistory = await prisma.exchangeRateHistory.findFirst({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     */
+    findFirst<T extends ExchangeRateHistoryFindFirstArgs>(args?: SelectSubset<T, ExchangeRateHistoryFindFirstArgs<ExtArgs>>): Prisma__ExchangeRateHistoryClient<$Result.GetResult<Prisma.$ExchangeRateHistoryPayload<ExtArgs>, T, "findFirst", GlobalOmitOptions> | null, null, ExtArgs, GlobalOmitOptions>
+
+    /**
+     * Find the first ExchangeRateHistory that matches the filter or
+     * throw `PrismaKnownClientError` with `P2025` code if no matches were found.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {ExchangeRateHistoryFindFirstOrThrowArgs} args - Arguments to find a ExchangeRateHistory
+     * @example
+     * // Get one ExchangeRateHistory
+     * const exchangeRateHistory = await prisma.exchangeRateHistory.findFirstOrThrow({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     */
+    findFirstOrThrow<T extends ExchangeRateHistoryFindFirstOrThrowArgs>(args?: SelectSubset<T, ExchangeRateHistoryFindFirstOrThrowArgs<ExtArgs>>): Prisma__ExchangeRateHistoryClient<$Result.GetResult<Prisma.$ExchangeRateHistoryPayload<ExtArgs>, T, "findFirstOrThrow", GlobalOmitOptions>, never, ExtArgs, GlobalOmitOptions>
+
+    /**
+     * Find zero or more ExchangeRateHistories that matches the filter.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {ExchangeRateHistoryFindManyArgs} args - Arguments to filter and select certain fields only.
+     * @example
+     * // Get all ExchangeRateHistories
+     * const exchangeRateHistories = await prisma.exchangeRateHistory.findMany()
+     * 
+     * // Get first 10 ExchangeRateHistories
+     * const exchangeRateHistories = await prisma.exchangeRateHistory.findMany({ take: 10 })
+     * 
+     * // Only select the `id`
+     * const exchangeRateHistoryWithIdOnly = await prisma.exchangeRateHistory.findMany({ select: { id: true } })
+     * 
+     */
+    findMany<T extends ExchangeRateHistoryFindManyArgs>(args?: SelectSubset<T, ExchangeRateHistoryFindManyArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$ExchangeRateHistoryPayload<ExtArgs>, T, "findMany", GlobalOmitOptions>>
+
+    /**
+     * Create a ExchangeRateHistory.
+     * @param {ExchangeRateHistoryCreateArgs} args - Arguments to create a ExchangeRateHistory.
+     * @example
+     * // Create one ExchangeRateHistory
+     * const ExchangeRateHistory = await prisma.exchangeRateHistory.create({
+     *   data: {
+     *     // ... data to create a ExchangeRateHistory
+     *   }
+     * })
+     * 
+     */
+    create<T extends ExchangeRateHistoryCreateArgs>(args: SelectSubset<T, ExchangeRateHistoryCreateArgs<ExtArgs>>): Prisma__ExchangeRateHistoryClient<$Result.GetResult<Prisma.$ExchangeRateHistoryPayload<ExtArgs>, T, "create", GlobalOmitOptions>, never, ExtArgs, GlobalOmitOptions>
+
+    /**
+     * Create many ExchangeRateHistories.
+     * @param {ExchangeRateHistoryCreateManyArgs} args - Arguments to create many ExchangeRateHistories.
+     * @example
+     * // Create many ExchangeRateHistories
+     * const exchangeRateHistory = await prisma.exchangeRateHistory.createMany({
+     *   data: [
+     *     // ... provide data here
+     *   ]
+     * })
+     *     
+     */
+    createMany<T extends ExchangeRateHistoryCreateManyArgs>(args?: SelectSubset<T, ExchangeRateHistoryCreateManyArgs<ExtArgs>>): Prisma.PrismaPromise<BatchPayload>
+
+    /**
+     * Create many ExchangeRateHistories and returns the data saved in the database.
+     * @param {ExchangeRateHistoryCreateManyAndReturnArgs} args - Arguments to create many ExchangeRateHistories.
+     * @example
+     * // Create many ExchangeRateHistories
+     * const exchangeRateHistory = await prisma.exchangeRateHistory.createManyAndReturn({
+     *   data: [
+     *     // ... provide data here
+     *   ]
+     * })
+     * 
+     * // Create many ExchangeRateHistories and only return the `id`
+     * const exchangeRateHistoryWithIdOnly = await prisma.exchangeRateHistory.createManyAndReturn({
+     *   select: { id: true },
+     *   data: [
+     *     // ... provide data here
+     *   ]
+     * })
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * 
+     */
+    createManyAndReturn<T extends ExchangeRateHistoryCreateManyAndReturnArgs>(args?: SelectSubset<T, ExchangeRateHistoryCreateManyAndReturnArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$ExchangeRateHistoryPayload<ExtArgs>, T, "createManyAndReturn", GlobalOmitOptions>>
+
+    /**
+     * Delete a ExchangeRateHistory.
+     * @param {ExchangeRateHistoryDeleteArgs} args - Arguments to delete one ExchangeRateHistory.
+     * @example
+     * // Delete one ExchangeRateHistory
+     * const ExchangeRateHistory = await prisma.exchangeRateHistory.delete({
+     *   where: {
+     *     // ... filter to delete one ExchangeRateHistory
+     *   }
+     * })
+     * 
+     */
+    delete<T extends ExchangeRateHistoryDeleteArgs>(args: SelectSubset<T, ExchangeRateHistoryDeleteArgs<ExtArgs>>): Prisma__ExchangeRateHistoryClient<$Result.GetResult<Prisma.$ExchangeRateHistoryPayload<ExtArgs>, T, "delete", GlobalOmitOptions>, never, ExtArgs, GlobalOmitOptions>
+
+    /**
+     * Update one ExchangeRateHistory.
+     * @param {ExchangeRateHistoryUpdateArgs} args - Arguments to update one ExchangeRateHistory.
+     * @example
+     * // Update one ExchangeRateHistory
+     * const exchangeRateHistory = await prisma.exchangeRateHistory.update({
+     *   where: {
+     *     // ... provide filter here
+     *   },
+     *   data: {
+     *     // ... provide data here
+     *   }
+     * })
+     * 
+     */
+    update<T extends ExchangeRateHistoryUpdateArgs>(args: SelectSubset<T, ExchangeRateHistoryUpdateArgs<ExtArgs>>): Prisma__ExchangeRateHistoryClient<$Result.GetResult<Prisma.$ExchangeRateHistoryPayload<ExtArgs>, T, "update", GlobalOmitOptions>, never, ExtArgs, GlobalOmitOptions>
+
+    /**
+     * Delete zero or more ExchangeRateHistories.
+     * @param {ExchangeRateHistoryDeleteManyArgs} args - Arguments to filter ExchangeRateHistories to delete.
+     * @example
+     * // Delete a few ExchangeRateHistories
+     * const { count } = await prisma.exchangeRateHistory.deleteMany({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     * 
+     */
+    deleteMany<T extends ExchangeRateHistoryDeleteManyArgs>(args?: SelectSubset<T, ExchangeRateHistoryDeleteManyArgs<ExtArgs>>): Prisma.PrismaPromise<BatchPayload>
+
+    /**
+     * Update zero or more ExchangeRateHistories.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {ExchangeRateHistoryUpdateManyArgs} args - Arguments to update one or more rows.
+     * @example
+     * // Update many ExchangeRateHistories
+     * const exchangeRateHistory = await prisma.exchangeRateHistory.updateMany({
+     *   where: {
+     *     // ... provide filter here
+     *   },
+     *   data: {
+     *     // ... provide data here
+     *   }
+     * })
+     * 
+     */
+    updateMany<T extends ExchangeRateHistoryUpdateManyArgs>(args: SelectSubset<T, ExchangeRateHistoryUpdateManyArgs<ExtArgs>>): Prisma.PrismaPromise<BatchPayload>
+
+    /**
+     * Update zero or more ExchangeRateHistories and returns the data updated in the database.
+     * @param {ExchangeRateHistoryUpdateManyAndReturnArgs} args - Arguments to update many ExchangeRateHistories.
+     * @example
+     * // Update many ExchangeRateHistories
+     * const exchangeRateHistory = await prisma.exchangeRateHistory.updateManyAndReturn({
+     *   where: {
+     *     // ... provide filter here
+     *   },
+     *   data: [
+     *     // ... provide data here
+     *   ]
+     * })
+     * 
+     * // Update zero or more ExchangeRateHistories and only return the `id`
+     * const exchangeRateHistoryWithIdOnly = await prisma.exchangeRateHistory.updateManyAndReturn({
+     *   select: { id: true },
+     *   where: {
+     *     // ... provide filter here
+     *   },
+     *   data: [
+     *     // ... provide data here
+     *   ]
+     * })
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * 
+     */
+    updateManyAndReturn<T extends ExchangeRateHistoryUpdateManyAndReturnArgs>(args: SelectSubset<T, ExchangeRateHistoryUpdateManyAndReturnArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$ExchangeRateHistoryPayload<ExtArgs>, T, "updateManyAndReturn", GlobalOmitOptions>>
+
+    /**
+     * Create or update one ExchangeRateHistory.
+     * @param {ExchangeRateHistoryUpsertArgs} args - Arguments to update or create a ExchangeRateHistory.
+     * @example
+     * // Update or create a ExchangeRateHistory
+     * const exchangeRateHistory = await prisma.exchangeRateHistory.upsert({
+     *   create: {
+     *     // ... data to create a ExchangeRateHistory
+     *   },
+     *   update: {
+     *     // ... in case it already exists, update
+     *   },
+     *   where: {
+     *     // ... the filter for the ExchangeRateHistory we want to update
+     *   }
+     * })
+     */
+    upsert<T extends ExchangeRateHistoryUpsertArgs>(args: SelectSubset<T, ExchangeRateHistoryUpsertArgs<ExtArgs>>): Prisma__ExchangeRateHistoryClient<$Result.GetResult<Prisma.$ExchangeRateHistoryPayload<ExtArgs>, T, "upsert", GlobalOmitOptions>, never, ExtArgs, GlobalOmitOptions>
+
+
+    /**
+     * Count the number of ExchangeRateHistories.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {ExchangeRateHistoryCountArgs} args - Arguments to filter ExchangeRateHistories to count.
+     * @example
+     * // Count the number of ExchangeRateHistories
+     * const count = await prisma.exchangeRateHistory.count({
+     *   where: {
+     *     // ... the filter for the ExchangeRateHistories we want to count
+     *   }
+     * })
+    **/
+    count<T extends ExchangeRateHistoryCountArgs>(
+      args?: Subset<T, ExchangeRateHistoryCountArgs>,
+    ): Prisma.PrismaPromise<
+      T extends $Utils.Record<'select', any>
+        ? T['select'] extends true
+          ? number
+          : GetScalarType<T['select'], ExchangeRateHistoryCountAggregateOutputType>
+        : number
+    >
+
+    /**
+     * Allows you to perform aggregations operations on a ExchangeRateHistory.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {ExchangeRateHistoryAggregateArgs} args - Select which aggregations you would like to apply and on what fields.
+     * @example
+     * // Ordered by age ascending
+     * // Where email contains prisma.io
+     * // Limited to the 10 users
+     * const aggregations = await prisma.user.aggregate({
+     *   _avg: {
+     *     age: true,
+     *   },
+     *   where: {
+     *     email: {
+     *       contains: "prisma.io",
+     *     },
+     *   },
+     *   orderBy: {
+     *     age: "asc",
+     *   },
+     *   take: 10,
+     * })
+    **/
+    aggregate<T extends ExchangeRateHistoryAggregateArgs>(args: Subset<T, ExchangeRateHistoryAggregateArgs>): Prisma.PrismaPromise<GetExchangeRateHistoryAggregateType<T>>
+
+    /**
+     * Group by ExchangeRateHistory.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {ExchangeRateHistoryGroupByArgs} args - Group by arguments.
+     * @example
+     * // Group by city, order by createdAt, get count
+     * const result = await prisma.user.groupBy({
+     *   by: ['city', 'createdAt'],
+     *   orderBy: {
+     *     createdAt: true
+     *   },
+     *   _count: {
+     *     _all: true
+     *   },
+     * })
+     * 
+    **/
+    groupBy<
+      T extends ExchangeRateHistoryGroupByArgs,
+      HasSelectOrTake extends Or<
+        Extends<'skip', Keys<T>>,
+        Extends<'take', Keys<T>>
+      >,
+      OrderByArg extends True extends HasSelectOrTake
+        ? { orderBy: ExchangeRateHistoryGroupByArgs['orderBy'] }
+        : { orderBy?: ExchangeRateHistoryGroupByArgs['orderBy'] },
+      OrderFields extends ExcludeUnderscoreKeys<Keys<MaybeTupleToUnion<T['orderBy']>>>,
+      ByFields extends MaybeTupleToUnion<T['by']>,
+      ByValid extends Has<ByFields, OrderFields>,
+      HavingFields extends GetHavingFields<T['having']>,
+      HavingValid extends Has<ByFields, HavingFields>,
+      ByEmpty extends T['by'] extends never[] ? True : False,
+      InputErrors extends ByEmpty extends True
+      ? `Error: "by" must not be empty.`
+      : HavingValid extends False
+      ? {
+          [P in HavingFields]: P extends ByFields
+            ? never
+            : P extends string
+            ? `Error: Field "${P}" used in "having" needs to be provided in "by".`
+            : [
+                Error,
+                'Field ',
+                P,
+                ` in "having" needs to be provided in "by"`,
+              ]
+        }[HavingFields]
+      : 'take' extends Keys<T>
+      ? 'orderBy' extends Keys<T>
+        ? ByValid extends True
+          ? {}
+          : {
+              [P in OrderFields]: P extends ByFields
+                ? never
+                : `Error: Field "${P}" in "orderBy" needs to be provided in "by"`
+            }[OrderFields]
+        : 'Error: If you provide "take", you also need to provide "orderBy"'
+      : 'skip' extends Keys<T>
+      ? 'orderBy' extends Keys<T>
+        ? ByValid extends True
+          ? {}
+          : {
+              [P in OrderFields]: P extends ByFields
+                ? never
+                : `Error: Field "${P}" in "orderBy" needs to be provided in "by"`
+            }[OrderFields]
+        : 'Error: If you provide "skip", you also need to provide "orderBy"'
+      : ByValid extends True
+      ? {}
+      : {
+          [P in OrderFields]: P extends ByFields
+            ? never
+            : `Error: Field "${P}" in "orderBy" needs to be provided in "by"`
+        }[OrderFields]
+    >(args: SubsetIntersection<T, ExchangeRateHistoryGroupByArgs, OrderByArg> & InputErrors): {} extends InputErrors ? GetExchangeRateHistoryGroupByPayload<T> : Prisma.PrismaPromise<InputErrors>
+  /**
+   * Fields of the ExchangeRateHistory model
+   */
+  readonly fields: ExchangeRateHistoryFieldRefs;
+  }
+
+  /**
+   * The delegate class that acts as a "Promise-like" for ExchangeRateHistory.
+   * Why is this prefixed with `Prisma__`?
+   * Because we want to prevent naming conflicts as mentioned in
+   * https://github.com/prisma/prisma-client-js/issues/707
+   */
+  export interface Prisma__ExchangeRateHistoryClient<T, Null = never, ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs, GlobalOmitOptions = {}> extends Prisma.PrismaPromise<T> {
+    readonly [Symbol.toStringTag]: "PrismaPromise"
+    /**
+     * Attaches callbacks for the resolution and/or rejection of the Promise.
+     * @param onfulfilled The callback to execute when the Promise is resolved.
+     * @param onrejected The callback to execute when the Promise is rejected.
+     * @returns A Promise for the completion of which ever callback is executed.
+     */
+    then<TResult1 = T, TResult2 = never>(onfulfilled?: ((value: T) => TResult1 | PromiseLike<TResult1>) | undefined | null, onrejected?: ((reason: any) => TResult2 | PromiseLike<TResult2>) | undefined | null): $Utils.JsPromise<TResult1 | TResult2>
+    /**
+     * Attaches a callback for only the rejection of the Promise.
+     * @param onrejected The callback to execute when the Promise is rejected.
+     * @returns A Promise for the completion of the callback.
+     */
+    catch<TResult = never>(onrejected?: ((reason: any) => TResult | PromiseLike<TResult>) | undefined | null): $Utils.JsPromise<T | TResult>
+    /**
+     * Attaches a callback that is invoked when the Promise is settled (fulfilled or rejected). The
+     * resolved value cannot be modified from the callback.
+     * @param onfinally The callback to execute when the Promise is settled (fulfilled or rejected).
+     * @returns A Promise for the completion of the callback.
+     */
+    finally(onfinally?: (() => void) | undefined | null): $Utils.JsPromise<T>
+  }
+
+
+
+
+  /**
+   * Fields of the ExchangeRateHistory model
+   */
+  interface ExchangeRateHistoryFieldRefs {
+    readonly id: FieldRef<"ExchangeRateHistory", 'Int'>
+    readonly at: FieldRef<"ExchangeRateHistory", 'DateTime'>
+    readonly kind: FieldRef<"ExchangeRateHistory", 'String'>
+    readonly sourceAt: FieldRef<"ExchangeRateHistory", 'DateTime'>
+    readonly oficialBuy: FieldRef<"ExchangeRateHistory", 'Float'>
+    readonly oficialSell: FieldRef<"ExchangeRateHistory", 'Float'>
+    readonly blueBuy: FieldRef<"ExchangeRateHistory", 'Float'>
+    readonly blueSell: FieldRef<"ExchangeRateHistory", 'Float'>
+    readonly mode: FieldRef<"ExchangeRateHistory", 'String'>
+    readonly rule: FieldRef<"ExchangeRateHistory", 'String'>
+    readonly rate: FieldRef<"ExchangeRateHistory", 'Float'>
+    readonly userEmail: FieldRef<"ExchangeRateHistory", 'String'>
+  }
+    
+
+  // Custom InputTypes
+  /**
+   * ExchangeRateHistory findUnique
+   */
+  export type ExchangeRateHistoryFindUniqueArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the ExchangeRateHistory
+     */
+    select?: ExchangeRateHistorySelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the ExchangeRateHistory
+     */
+    omit?: ExchangeRateHistoryOmit<ExtArgs> | null
+    /**
+     * Filter, which ExchangeRateHistory to fetch.
+     */
+    where: ExchangeRateHistoryWhereUniqueInput
+  }
+
+  /**
+   * ExchangeRateHistory findUniqueOrThrow
+   */
+  export type ExchangeRateHistoryFindUniqueOrThrowArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the ExchangeRateHistory
+     */
+    select?: ExchangeRateHistorySelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the ExchangeRateHistory
+     */
+    omit?: ExchangeRateHistoryOmit<ExtArgs> | null
+    /**
+     * Filter, which ExchangeRateHistory to fetch.
+     */
+    where: ExchangeRateHistoryWhereUniqueInput
+  }
+
+  /**
+   * ExchangeRateHistory findFirst
+   */
+  export type ExchangeRateHistoryFindFirstArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the ExchangeRateHistory
+     */
+    select?: ExchangeRateHistorySelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the ExchangeRateHistory
+     */
+    omit?: ExchangeRateHistoryOmit<ExtArgs> | null
+    /**
+     * Filter, which ExchangeRateHistory to fetch.
+     */
+    where?: ExchangeRateHistoryWhereInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
+     * 
+     * Determine the order of ExchangeRateHistories to fetch.
+     */
+    orderBy?: ExchangeRateHistoryOrderByWithRelationInput | ExchangeRateHistoryOrderByWithRelationInput[]
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
+     * 
+     * Sets the position for searching for ExchangeRateHistories.
+     */
+    cursor?: ExchangeRateHistoryWhereUniqueInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Take `±n` ExchangeRateHistories from the position of the cursor.
+     */
+    take?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Skip the first `n` ExchangeRateHistories.
+     */
+    skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of ExchangeRateHistories.
+     */
+    distinct?: ExchangeRateHistoryScalarFieldEnum | ExchangeRateHistoryScalarFieldEnum[]
+  }
+
+  /**
+   * ExchangeRateHistory findFirstOrThrow
+   */
+  export type ExchangeRateHistoryFindFirstOrThrowArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the ExchangeRateHistory
+     */
+    select?: ExchangeRateHistorySelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the ExchangeRateHistory
+     */
+    omit?: ExchangeRateHistoryOmit<ExtArgs> | null
+    /**
+     * Filter, which ExchangeRateHistory to fetch.
+     */
+    where?: ExchangeRateHistoryWhereInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
+     * 
+     * Determine the order of ExchangeRateHistories to fetch.
+     */
+    orderBy?: ExchangeRateHistoryOrderByWithRelationInput | ExchangeRateHistoryOrderByWithRelationInput[]
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
+     * 
+     * Sets the position for searching for ExchangeRateHistories.
+     */
+    cursor?: ExchangeRateHistoryWhereUniqueInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Take `±n` ExchangeRateHistories from the position of the cursor.
+     */
+    take?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Skip the first `n` ExchangeRateHistories.
+     */
+    skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of ExchangeRateHistories.
+     */
+    distinct?: ExchangeRateHistoryScalarFieldEnum | ExchangeRateHistoryScalarFieldEnum[]
+  }
+
+  /**
+   * ExchangeRateHistory findMany
+   */
+  export type ExchangeRateHistoryFindManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the ExchangeRateHistory
+     */
+    select?: ExchangeRateHistorySelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the ExchangeRateHistory
+     */
+    omit?: ExchangeRateHistoryOmit<ExtArgs> | null
+    /**
+     * Filter, which ExchangeRateHistories to fetch.
+     */
+    where?: ExchangeRateHistoryWhereInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
+     * 
+     * Determine the order of ExchangeRateHistories to fetch.
+     */
+    orderBy?: ExchangeRateHistoryOrderByWithRelationInput | ExchangeRateHistoryOrderByWithRelationInput[]
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
+     * 
+     * Sets the position for listing ExchangeRateHistories.
+     */
+    cursor?: ExchangeRateHistoryWhereUniqueInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Take `±n` ExchangeRateHistories from the position of the cursor.
+     */
+    take?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Skip the first `n` ExchangeRateHistories.
+     */
+    skip?: number
+    distinct?: ExchangeRateHistoryScalarFieldEnum | ExchangeRateHistoryScalarFieldEnum[]
+  }
+
+  /**
+   * ExchangeRateHistory create
+   */
+  export type ExchangeRateHistoryCreateArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the ExchangeRateHistory
+     */
+    select?: ExchangeRateHistorySelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the ExchangeRateHistory
+     */
+    omit?: ExchangeRateHistoryOmit<ExtArgs> | null
+    /**
+     * The data needed to create a ExchangeRateHistory.
+     */
+    data: XOR<ExchangeRateHistoryCreateInput, ExchangeRateHistoryUncheckedCreateInput>
+  }
+
+  /**
+   * ExchangeRateHistory createMany
+   */
+  export type ExchangeRateHistoryCreateManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * The data used to create many ExchangeRateHistories.
+     */
+    data: ExchangeRateHistoryCreateManyInput | ExchangeRateHistoryCreateManyInput[]
+  }
+
+  /**
+   * ExchangeRateHistory createManyAndReturn
+   */
+  export type ExchangeRateHistoryCreateManyAndReturnArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the ExchangeRateHistory
+     */
+    select?: ExchangeRateHistorySelectCreateManyAndReturn<ExtArgs> | null
+    /**
+     * Omit specific fields from the ExchangeRateHistory
+     */
+    omit?: ExchangeRateHistoryOmit<ExtArgs> | null
+    /**
+     * The data used to create many ExchangeRateHistories.
+     */
+    data: ExchangeRateHistoryCreateManyInput | ExchangeRateHistoryCreateManyInput[]
+  }
+
+  /**
+   * ExchangeRateHistory update
+   */
+  export type ExchangeRateHistoryUpdateArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the ExchangeRateHistory
+     */
+    select?: ExchangeRateHistorySelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the ExchangeRateHistory
+     */
+    omit?: ExchangeRateHistoryOmit<ExtArgs> | null
+    /**
+     * The data needed to update a ExchangeRateHistory.
+     */
+    data: XOR<ExchangeRateHistoryUpdateInput, ExchangeRateHistoryUncheckedUpdateInput>
+    /**
+     * Choose, which ExchangeRateHistory to update.
+     */
+    where: ExchangeRateHistoryWhereUniqueInput
+  }
+
+  /**
+   * ExchangeRateHistory updateMany
+   */
+  export type ExchangeRateHistoryUpdateManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * The data used to update ExchangeRateHistories.
+     */
+    data: XOR<ExchangeRateHistoryUpdateManyMutationInput, ExchangeRateHistoryUncheckedUpdateManyInput>
+    /**
+     * Filter which ExchangeRateHistories to update
+     */
+    where?: ExchangeRateHistoryWhereInput
+    /**
+     * Limit how many ExchangeRateHistories to update.
+     */
+    limit?: number
+  }
+
+  /**
+   * ExchangeRateHistory updateManyAndReturn
+   */
+  export type ExchangeRateHistoryUpdateManyAndReturnArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the ExchangeRateHistory
+     */
+    select?: ExchangeRateHistorySelectUpdateManyAndReturn<ExtArgs> | null
+    /**
+     * Omit specific fields from the ExchangeRateHistory
+     */
+    omit?: ExchangeRateHistoryOmit<ExtArgs> | null
+    /**
+     * The data used to update ExchangeRateHistories.
+     */
+    data: XOR<ExchangeRateHistoryUpdateManyMutationInput, ExchangeRateHistoryUncheckedUpdateManyInput>
+    /**
+     * Filter which ExchangeRateHistories to update
+     */
+    where?: ExchangeRateHistoryWhereInput
+    /**
+     * Limit how many ExchangeRateHistories to update.
+     */
+    limit?: number
+  }
+
+  /**
+   * ExchangeRateHistory upsert
+   */
+  export type ExchangeRateHistoryUpsertArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the ExchangeRateHistory
+     */
+    select?: ExchangeRateHistorySelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the ExchangeRateHistory
+     */
+    omit?: ExchangeRateHistoryOmit<ExtArgs> | null
+    /**
+     * The filter to search for the ExchangeRateHistory to update in case it exists.
+     */
+    where: ExchangeRateHistoryWhereUniqueInput
+    /**
+     * In case the ExchangeRateHistory found by the `where` argument doesn't exist, create a new ExchangeRateHistory with this data.
+     */
+    create: XOR<ExchangeRateHistoryCreateInput, ExchangeRateHistoryUncheckedCreateInput>
+    /**
+     * In case the ExchangeRateHistory was found with the provided `where` argument, update it with this data.
+     */
+    update: XOR<ExchangeRateHistoryUpdateInput, ExchangeRateHistoryUncheckedUpdateInput>
+  }
+
+  /**
+   * ExchangeRateHistory delete
+   */
+  export type ExchangeRateHistoryDeleteArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the ExchangeRateHistory
+     */
+    select?: ExchangeRateHistorySelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the ExchangeRateHistory
+     */
+    omit?: ExchangeRateHistoryOmit<ExtArgs> | null
+    /**
+     * Filter which ExchangeRateHistory to delete.
+     */
+    where: ExchangeRateHistoryWhereUniqueInput
+  }
+
+  /**
+   * ExchangeRateHistory deleteMany
+   */
+  export type ExchangeRateHistoryDeleteManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Filter which ExchangeRateHistories to delete
+     */
+    where?: ExchangeRateHistoryWhereInput
+    /**
+     * Limit how many ExchangeRateHistories to delete.
+     */
+    limit?: number
+  }
+
+  /**
+   * ExchangeRateHistory without action
+   */
+  export type ExchangeRateHistoryDefaultArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the ExchangeRateHistory
+     */
+    select?: ExchangeRateHistorySelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the ExchangeRateHistory
+     */
+    omit?: ExchangeRateHistoryOmit<ExtArgs> | null
+  }
+
+
+  /**
    * Enums
    */
 
@@ -14829,6 +16058,24 @@ export namespace Prisma {
   };
 
   export type VideoScalarFieldEnum = (typeof VideoScalarFieldEnum)[keyof typeof VideoScalarFieldEnum]
+
+
+  export const ExchangeRateHistoryScalarFieldEnum: {
+    id: 'id',
+    at: 'at',
+    kind: 'kind',
+    sourceAt: 'sourceAt',
+    oficialBuy: 'oficialBuy',
+    oficialSell: 'oficialSell',
+    blueBuy: 'blueBuy',
+    blueSell: 'blueSell',
+    mode: 'mode',
+    rule: 'rule',
+    rate: 'rate',
+    userEmail: 'userEmail'
+  };
+
+  export type ExchangeRateHistoryScalarFieldEnum = (typeof ExchangeRateHistoryScalarFieldEnum)[keyof typeof ExchangeRateHistoryScalarFieldEnum]
 
 
   export const SortOrder: {
@@ -16131,6 +17378,95 @@ export namespace Prisma {
     mimeType?: StringWithAggregatesFilter<"Video"> | string
     size?: IntWithAggregatesFilter<"Video"> | number
     createdAt?: DateTimeWithAggregatesFilter<"Video"> | Date | string
+  }
+
+  export type ExchangeRateHistoryWhereInput = {
+    AND?: ExchangeRateHistoryWhereInput | ExchangeRateHistoryWhereInput[]
+    OR?: ExchangeRateHistoryWhereInput[]
+    NOT?: ExchangeRateHistoryWhereInput | ExchangeRateHistoryWhereInput[]
+    id?: IntFilter<"ExchangeRateHistory"> | number
+    at?: DateTimeFilter<"ExchangeRateHistory"> | Date | string
+    kind?: StringFilter<"ExchangeRateHistory"> | string
+    sourceAt?: DateTimeNullableFilter<"ExchangeRateHistory"> | Date | string | null
+    oficialBuy?: FloatNullableFilter<"ExchangeRateHistory"> | number | null
+    oficialSell?: FloatNullableFilter<"ExchangeRateHistory"> | number | null
+    blueBuy?: FloatNullableFilter<"ExchangeRateHistory"> | number | null
+    blueSell?: FloatNullableFilter<"ExchangeRateHistory"> | number | null
+    mode?: StringFilter<"ExchangeRateHistory"> | string
+    rule?: StringFilter<"ExchangeRateHistory"> | string
+    rate?: FloatNullableFilter<"ExchangeRateHistory"> | number | null
+    userEmail?: StringNullableFilter<"ExchangeRateHistory"> | string | null
+  }
+
+  export type ExchangeRateHistoryOrderByWithRelationInput = {
+    id?: SortOrder
+    at?: SortOrder
+    kind?: SortOrder
+    sourceAt?: SortOrderInput | SortOrder
+    oficialBuy?: SortOrderInput | SortOrder
+    oficialSell?: SortOrderInput | SortOrder
+    blueBuy?: SortOrderInput | SortOrder
+    blueSell?: SortOrderInput | SortOrder
+    mode?: SortOrder
+    rule?: SortOrder
+    rate?: SortOrderInput | SortOrder
+    userEmail?: SortOrderInput | SortOrder
+  }
+
+  export type ExchangeRateHistoryWhereUniqueInput = Prisma.AtLeast<{
+    id?: number
+    AND?: ExchangeRateHistoryWhereInput | ExchangeRateHistoryWhereInput[]
+    OR?: ExchangeRateHistoryWhereInput[]
+    NOT?: ExchangeRateHistoryWhereInput | ExchangeRateHistoryWhereInput[]
+    at?: DateTimeFilter<"ExchangeRateHistory"> | Date | string
+    kind?: StringFilter<"ExchangeRateHistory"> | string
+    sourceAt?: DateTimeNullableFilter<"ExchangeRateHistory"> | Date | string | null
+    oficialBuy?: FloatNullableFilter<"ExchangeRateHistory"> | number | null
+    oficialSell?: FloatNullableFilter<"ExchangeRateHistory"> | number | null
+    blueBuy?: FloatNullableFilter<"ExchangeRateHistory"> | number | null
+    blueSell?: FloatNullableFilter<"ExchangeRateHistory"> | number | null
+    mode?: StringFilter<"ExchangeRateHistory"> | string
+    rule?: StringFilter<"ExchangeRateHistory"> | string
+    rate?: FloatNullableFilter<"ExchangeRateHistory"> | number | null
+    userEmail?: StringNullableFilter<"ExchangeRateHistory"> | string | null
+  }, "id">
+
+  export type ExchangeRateHistoryOrderByWithAggregationInput = {
+    id?: SortOrder
+    at?: SortOrder
+    kind?: SortOrder
+    sourceAt?: SortOrderInput | SortOrder
+    oficialBuy?: SortOrderInput | SortOrder
+    oficialSell?: SortOrderInput | SortOrder
+    blueBuy?: SortOrderInput | SortOrder
+    blueSell?: SortOrderInput | SortOrder
+    mode?: SortOrder
+    rule?: SortOrder
+    rate?: SortOrderInput | SortOrder
+    userEmail?: SortOrderInput | SortOrder
+    _count?: ExchangeRateHistoryCountOrderByAggregateInput
+    _avg?: ExchangeRateHistoryAvgOrderByAggregateInput
+    _max?: ExchangeRateHistoryMaxOrderByAggregateInput
+    _min?: ExchangeRateHistoryMinOrderByAggregateInput
+    _sum?: ExchangeRateHistorySumOrderByAggregateInput
+  }
+
+  export type ExchangeRateHistoryScalarWhereWithAggregatesInput = {
+    AND?: ExchangeRateHistoryScalarWhereWithAggregatesInput | ExchangeRateHistoryScalarWhereWithAggregatesInput[]
+    OR?: ExchangeRateHistoryScalarWhereWithAggregatesInput[]
+    NOT?: ExchangeRateHistoryScalarWhereWithAggregatesInput | ExchangeRateHistoryScalarWhereWithAggregatesInput[]
+    id?: IntWithAggregatesFilter<"ExchangeRateHistory"> | number
+    at?: DateTimeWithAggregatesFilter<"ExchangeRateHistory"> | Date | string
+    kind?: StringWithAggregatesFilter<"ExchangeRateHistory"> | string
+    sourceAt?: DateTimeNullableWithAggregatesFilter<"ExchangeRateHistory"> | Date | string | null
+    oficialBuy?: FloatNullableWithAggregatesFilter<"ExchangeRateHistory"> | number | null
+    oficialSell?: FloatNullableWithAggregatesFilter<"ExchangeRateHistory"> | number | null
+    blueBuy?: FloatNullableWithAggregatesFilter<"ExchangeRateHistory"> | number | null
+    blueSell?: FloatNullableWithAggregatesFilter<"ExchangeRateHistory"> | number | null
+    mode?: StringWithAggregatesFilter<"ExchangeRateHistory"> | string
+    rule?: StringWithAggregatesFilter<"ExchangeRateHistory"> | string
+    rate?: FloatNullableWithAggregatesFilter<"ExchangeRateHistory"> | number | null
+    userEmail?: StringNullableWithAggregatesFilter<"ExchangeRateHistory"> | string | null
   }
 
   export type UserCreateInput = {
@@ -17575,6 +18911,108 @@ export namespace Prisma {
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
   }
 
+  export type ExchangeRateHistoryCreateInput = {
+    at?: Date | string
+    kind: string
+    sourceAt?: Date | string | null
+    oficialBuy?: number | null
+    oficialSell?: number | null
+    blueBuy?: number | null
+    blueSell?: number | null
+    mode: string
+    rule: string
+    rate?: number | null
+    userEmail?: string | null
+  }
+
+  export type ExchangeRateHistoryUncheckedCreateInput = {
+    id?: number
+    at?: Date | string
+    kind: string
+    sourceAt?: Date | string | null
+    oficialBuy?: number | null
+    oficialSell?: number | null
+    blueBuy?: number | null
+    blueSell?: number | null
+    mode: string
+    rule: string
+    rate?: number | null
+    userEmail?: string | null
+  }
+
+  export type ExchangeRateHistoryUpdateInput = {
+    at?: DateTimeFieldUpdateOperationsInput | Date | string
+    kind?: StringFieldUpdateOperationsInput | string
+    sourceAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    oficialBuy?: NullableFloatFieldUpdateOperationsInput | number | null
+    oficialSell?: NullableFloatFieldUpdateOperationsInput | number | null
+    blueBuy?: NullableFloatFieldUpdateOperationsInput | number | null
+    blueSell?: NullableFloatFieldUpdateOperationsInput | number | null
+    mode?: StringFieldUpdateOperationsInput | string
+    rule?: StringFieldUpdateOperationsInput | string
+    rate?: NullableFloatFieldUpdateOperationsInput | number | null
+    userEmail?: NullableStringFieldUpdateOperationsInput | string | null
+  }
+
+  export type ExchangeRateHistoryUncheckedUpdateInput = {
+    id?: IntFieldUpdateOperationsInput | number
+    at?: DateTimeFieldUpdateOperationsInput | Date | string
+    kind?: StringFieldUpdateOperationsInput | string
+    sourceAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    oficialBuy?: NullableFloatFieldUpdateOperationsInput | number | null
+    oficialSell?: NullableFloatFieldUpdateOperationsInput | number | null
+    blueBuy?: NullableFloatFieldUpdateOperationsInput | number | null
+    blueSell?: NullableFloatFieldUpdateOperationsInput | number | null
+    mode?: StringFieldUpdateOperationsInput | string
+    rule?: StringFieldUpdateOperationsInput | string
+    rate?: NullableFloatFieldUpdateOperationsInput | number | null
+    userEmail?: NullableStringFieldUpdateOperationsInput | string | null
+  }
+
+  export type ExchangeRateHistoryCreateManyInput = {
+    id?: number
+    at?: Date | string
+    kind: string
+    sourceAt?: Date | string | null
+    oficialBuy?: number | null
+    oficialSell?: number | null
+    blueBuy?: number | null
+    blueSell?: number | null
+    mode: string
+    rule: string
+    rate?: number | null
+    userEmail?: string | null
+  }
+
+  export type ExchangeRateHistoryUpdateManyMutationInput = {
+    at?: DateTimeFieldUpdateOperationsInput | Date | string
+    kind?: StringFieldUpdateOperationsInput | string
+    sourceAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    oficialBuy?: NullableFloatFieldUpdateOperationsInput | number | null
+    oficialSell?: NullableFloatFieldUpdateOperationsInput | number | null
+    blueBuy?: NullableFloatFieldUpdateOperationsInput | number | null
+    blueSell?: NullableFloatFieldUpdateOperationsInput | number | null
+    mode?: StringFieldUpdateOperationsInput | string
+    rule?: StringFieldUpdateOperationsInput | string
+    rate?: NullableFloatFieldUpdateOperationsInput | number | null
+    userEmail?: NullableStringFieldUpdateOperationsInput | string | null
+  }
+
+  export type ExchangeRateHistoryUncheckedUpdateManyInput = {
+    id?: IntFieldUpdateOperationsInput | number
+    at?: DateTimeFieldUpdateOperationsInput | Date | string
+    kind?: StringFieldUpdateOperationsInput | string
+    sourceAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    oficialBuy?: NullableFloatFieldUpdateOperationsInput | number | null
+    oficialSell?: NullableFloatFieldUpdateOperationsInput | number | null
+    blueBuy?: NullableFloatFieldUpdateOperationsInput | number | null
+    blueSell?: NullableFloatFieldUpdateOperationsInput | number | null
+    mode?: StringFieldUpdateOperationsInput | string
+    rule?: StringFieldUpdateOperationsInput | string
+    rate?: NullableFloatFieldUpdateOperationsInput | number | null
+    userEmail?: NullableStringFieldUpdateOperationsInput | string | null
+  }
+
   export type BigIntFilter<$PrismaModel = never> = {
     equals?: bigint | number | BigIntFieldRefInput<$PrismaModel>
     in?: bigint[] | number[]
@@ -18617,6 +20055,96 @@ export namespace Prisma {
     size?: SortOrder
   }
 
+  export type FloatNullableFilter<$PrismaModel = never> = {
+    equals?: number | FloatFieldRefInput<$PrismaModel> | null
+    in?: number[] | null
+    notIn?: number[] | null
+    lt?: number | FloatFieldRefInput<$PrismaModel>
+    lte?: number | FloatFieldRefInput<$PrismaModel>
+    gt?: number | FloatFieldRefInput<$PrismaModel>
+    gte?: number | FloatFieldRefInput<$PrismaModel>
+    not?: NestedFloatNullableFilter<$PrismaModel> | number | null
+  }
+
+  export type ExchangeRateHistoryCountOrderByAggregateInput = {
+    id?: SortOrder
+    at?: SortOrder
+    kind?: SortOrder
+    sourceAt?: SortOrder
+    oficialBuy?: SortOrder
+    oficialSell?: SortOrder
+    blueBuy?: SortOrder
+    blueSell?: SortOrder
+    mode?: SortOrder
+    rule?: SortOrder
+    rate?: SortOrder
+    userEmail?: SortOrder
+  }
+
+  export type ExchangeRateHistoryAvgOrderByAggregateInput = {
+    id?: SortOrder
+    oficialBuy?: SortOrder
+    oficialSell?: SortOrder
+    blueBuy?: SortOrder
+    blueSell?: SortOrder
+    rate?: SortOrder
+  }
+
+  export type ExchangeRateHistoryMaxOrderByAggregateInput = {
+    id?: SortOrder
+    at?: SortOrder
+    kind?: SortOrder
+    sourceAt?: SortOrder
+    oficialBuy?: SortOrder
+    oficialSell?: SortOrder
+    blueBuy?: SortOrder
+    blueSell?: SortOrder
+    mode?: SortOrder
+    rule?: SortOrder
+    rate?: SortOrder
+    userEmail?: SortOrder
+  }
+
+  export type ExchangeRateHistoryMinOrderByAggregateInput = {
+    id?: SortOrder
+    at?: SortOrder
+    kind?: SortOrder
+    sourceAt?: SortOrder
+    oficialBuy?: SortOrder
+    oficialSell?: SortOrder
+    blueBuy?: SortOrder
+    blueSell?: SortOrder
+    mode?: SortOrder
+    rule?: SortOrder
+    rate?: SortOrder
+    userEmail?: SortOrder
+  }
+
+  export type ExchangeRateHistorySumOrderByAggregateInput = {
+    id?: SortOrder
+    oficialBuy?: SortOrder
+    oficialSell?: SortOrder
+    blueBuy?: SortOrder
+    blueSell?: SortOrder
+    rate?: SortOrder
+  }
+
+  export type FloatNullableWithAggregatesFilter<$PrismaModel = never> = {
+    equals?: number | FloatFieldRefInput<$PrismaModel> | null
+    in?: number[] | null
+    notIn?: number[] | null
+    lt?: number | FloatFieldRefInput<$PrismaModel>
+    lte?: number | FloatFieldRefInput<$PrismaModel>
+    gt?: number | FloatFieldRefInput<$PrismaModel>
+    gte?: number | FloatFieldRefInput<$PrismaModel>
+    not?: NestedFloatNullableWithAggregatesFilter<$PrismaModel> | number | null
+    _count?: NestedIntNullableFilter<$PrismaModel>
+    _avg?: NestedFloatNullableFilter<$PrismaModel>
+    _sum?: NestedFloatNullableFilter<$PrismaModel>
+    _min?: NestedFloatNullableFilter<$PrismaModel>
+    _max?: NestedFloatNullableFilter<$PrismaModel>
+  }
+
   export type BigIntFieldUpdateOperationsInput = {
     set?: bigint | number
     increment?: bigint | number
@@ -18671,6 +20199,14 @@ export namespace Prisma {
 
   export type BytesFieldUpdateOperationsInput = {
     set?: Bytes
+  }
+
+  export type NullableFloatFieldUpdateOperationsInput = {
+    set?: number | null
+    increment?: number
+    decrement?: number
+    multiply?: number
+    divide?: number
   }
 
   export type NestedBigIntFilter<$PrismaModel = never> = {
@@ -18968,6 +20504,22 @@ export namespace Prisma {
     _count?: NestedIntFilter<$PrismaModel>
     _min?: NestedBytesFilter<$PrismaModel>
     _max?: NestedBytesFilter<$PrismaModel>
+  }
+
+  export type NestedFloatNullableWithAggregatesFilter<$PrismaModel = never> = {
+    equals?: number | FloatFieldRefInput<$PrismaModel> | null
+    in?: number[] | null
+    notIn?: number[] | null
+    lt?: number | FloatFieldRefInput<$PrismaModel>
+    lte?: number | FloatFieldRefInput<$PrismaModel>
+    gt?: number | FloatFieldRefInput<$PrismaModel>
+    gte?: number | FloatFieldRefInput<$PrismaModel>
+    not?: NestedFloatNullableWithAggregatesFilter<$PrismaModel> | number | null
+    _count?: NestedIntNullableFilter<$PrismaModel>
+    _avg?: NestedFloatNullableFilter<$PrismaModel>
+    _sum?: NestedFloatNullableFilter<$PrismaModel>
+    _min?: NestedFloatNullableFilter<$PrismaModel>
+    _max?: NestedFloatNullableFilter<$PrismaModel>
   }
 
 

@@ -5,7 +5,7 @@ import { Calendar, ArrowLeft, Save, Paperclip, User, Search, Video as VideoIcon,
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Navbar from '@/components/Navbar'
-import { loadProperties, Property } from '@/lib/properties'
+import { loadProperties, Property, scheduleText } from '@/lib/properties'
 import {
   loadReservations,
   saveReservations,
@@ -30,7 +30,7 @@ import {
 import { pullFromServer } from '@/lib/cloudSync'
 import { dateKey, addDays } from '@/lib/rates'
 import { quoteStay, type StayQuote } from '@/lib/availability'
-import { fetchExchangeRate, loadAvailabilityData } from '@/lib/exchangeRate'
+import { loadAvailabilityData, rateBasis, refreshExchangeRate, useExchangeRate } from '@/lib/exchangeRate'
 import { quotedTotal } from '@/lib/quoteMessage'
 import { bookingCurrencyFor, clearQuoteHandoff, loadQuoteHandoff, type QuoteHandoff } from '@/lib/quoteHandoff'
 
@@ -39,9 +39,6 @@ const nextDay = (d: string) => {
   const [y, m, day] = d.split('-').map(Number)
   return dateKey(addDays(new Date(y, m - 1, day), 1))
 }
-
-/** "14:00" -> "14", "14:30" -> "14:30" (para los textos de ayuda) */
-const hourText = (t: string) => (t.endsWith(':00') ? String(Number(t.slice(0, 2))) : t)
 
 // "2026-11-17" -> "17/11"
 const shortDate = (d: string) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}` : '?')
@@ -63,7 +60,6 @@ const localDateTime = (d: Date) => `${dateKey(d)}T${String(d.getHours()).padStar
 const quoteDate = (iso: string) =>
   new Date(iso).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 import { MAX_VIDEO_MB, uploadVideo } from '@/lib/videoUpload'
-import TimeSelect from '@/components/TimeSelect'
 
 function BookingForm() {
   const router = useRouter()
@@ -86,15 +82,14 @@ function BookingForm() {
   const today = dateKey(new Date())
 
   // Cotización traída de Buscador → Ver detalle → Reservar (sólo al crear una reserva).
-  const [handoff] = useState<QuoteHandoff | null>(() =>
-    searchParams.get('cotizacion') === '1' && !editIdParam ? loadQuoteHandoff() : null,
-  )
+  const fromSearch = searchParams.get('cotizacion') === '1' && !editIdParam
+  const [handoff] = useState<QuoteHandoff | null>(() => (fromSearch ? loadQuoteHandoff() : null))
+  // Volver / Cancelar: al buscador de disponibilidad (retoma la búsqueda y el detalle donde
+  // se estaba, ver searchState.ts) o al listado de reservas.
+  const backHref = fromSearch ? '/rates/search' : '/bookings'
   // Cotización vigente del dólar (para pasar a pesos lo que no viene de la cotización).
-  const [currentRate, setCurrentRate] = useState<number | null>(null)
-  const [rateLoaded, setRateLoaded] = useState(false)
-  useEffect(() => {
-    fetchExchangeRate().then(i => setCurrentRate(i?.rate ?? null)).finally(() => setRateLoaded(true))
-  }, [])
+  const { info: rateInfo, loaded: rateLoaded } = useExchangeRate()
+  const currentRate = rateInfo?.rate ?? null
   // Si el precio cambió desde la cotización, Reservas elige cuál aplicar.
   const [priceChoice, setPriceChoice] = useState<'quoted' | 'current'>('quoted')
 
@@ -103,7 +98,7 @@ function BookingForm() {
   const [original, setOriginal] = useState<{
     propertyId: string; checkInDate: string; checkOutDate: string
     mascotasEnabled: boolean; mascotasQty: number; cocheraEnabled: boolean; currency: string
-    amounts: BookingAmounts; exchangeRate: number | null; pendingExpiresAt: string
+    amounts: BookingAmounts; exchangeRate: number | null; exchangeRateBasis: string | null; pendingExpiresAt: string
   } | null>(null)
 
   // Excepción de DNI: solo un admin puede confirmar una reserva Directa/Booking sin el archivo.
@@ -155,7 +150,7 @@ function BookingForm() {
     }
     if (!handoff) return empty
     // Desde la cotización: estadía, huéspedes, mascotas, cochera, moneda y seña informada.
-    // Titular, canal, horarios y comprobante los completa Reservas.
+    // Titular, canal y comprobante los completa Reservas.
     return {
       ...empty,
       propertyId: handoff.propertyId,
@@ -250,6 +245,7 @@ function BookingForm() {
         garantia: found.garantia ?? 0,
       },
       exchangeRate: found.exchangeRate ?? null,
+      exchangeRateBasis: found.exchangeRateBasis ?? null,
       pendingExpiresAt: found.pendingExpiresAt || '',
     })
   }, [editIdParam])
@@ -274,17 +270,8 @@ function BookingForm() {
   const [propertySearch, setPropertySearch] = useState('')
   const filteredProperties = properties.filter(p => p.name.toLowerCase().includes(propertySearch.toLowerCase()))
 
-  // Horario permitido por la propiedad (vacío = sin límite).
-  const inRange = (t: string, from?: string, to?: string) => !t || ((!from || t >= from) && (!to || t <= to))
-
   const selectProperty = (p: Property) => {
-    // Los horarios fuera del rango de la nueva propiedad se borran.
-    setData(prev => ({
-      ...prev,
-      propertyId: String(p.id),
-      checkInTime: inRange(prev.checkInTime, p.checkInFrom, p.checkInTo) ? prev.checkInTime : '',
-      checkOutTime: inRange(prev.checkOutTime, p.checkOutFrom, p.checkOutTo) ? prev.checkOutTime : '',
-    }))
+    setData(prev => ({ ...prev, propertyId: String(p.id) }))
     if (errors.propertyId) setErrors(prev => ({ ...prev, propertyId: '' }))
     setShowPropertyDropdown(false)
   }
@@ -405,6 +392,12 @@ function BookingForm() {
       ? `Faltan precios en el calendario para: ${currentQuote.missingRates.map(d => shortDate(d)).join(', ')}`
       : !rateLoaded ? 'Cargando la cotización del dólar...'
         : 'Falta la cotización del dólar para pasar a pesos los precios en USD.'
+  // Planes de tarifa: mínimo de noches (sólo si la estadía es nueva o se cambió la propiedad
+  // o las fechas; las reservas ya guardadas no se bloquean por un plan cargado después).
+  const staySame = !!original && original.propertyId === data.propertyId &&
+    original.checkInDate === data.checkInDate && original.checkOutDate === data.checkOutDate
+  const minNightsError = !staySame && data.status !== 'CANCELADA' && currentQuote && !currentQuote.meetsMinNights
+    ? currentQuote.minNightsIssue : ''
   const closedNights = currentQuote?.occupied.filter(o => o.reason === 'bloqueada').map(o => o.date) ?? []
 
   // Precio cotizado vs. actual (misma estadía): si cambió, Reservas elige cuál aplicar.
@@ -412,7 +405,14 @@ function BookingForm() {
   const nowAmounts = quoteApplies && currentLines ? toBookingAmounts(currentLines, data.currency, liveRate) : null
   const priceChanged = !!quotedAmounts && !!nowAmounts && !!currentLines &&
     (Math.abs(currentLines.total - handoff!.usd.total) > 0.005 || sumOf(quotedAmounts) !== sumOf(nowAmounts))
-  const exchangeRate = keepOriginal ? original!.exchangeRate : data.currency === 'PESOS' ? rate : null
+  // Cotización que queda registrada en la reserva (en cualquier moneda): la de la reserva si no
+  // cambió lo que define el precio, la de la propuesta si se aplica su precio, o la vigente.
+  const rateIsLive = !keepOriginal && !useQuoted
+  const exchangeRate = keepOriginal ? original!.exchangeRate : rate
+  const exchangeRateBasis = keepOriginal
+    ? original!.exchangeRateBasis
+    : useQuoted ? handoff!.rateBasis ?? null
+      : rateInfo && currentRate ? rateBasis(rateInfo) : handoff?.rateBasis ?? null
 
   const calc = useMemo(() => {
     const nights = calcNights(data.checkInDate, data.checkOutDate)
@@ -491,14 +491,7 @@ function BookingForm() {
     if (data.checkInDate && data.checkInDate < today && data.checkInDate !== original?.checkInDate) {
       newErrors.checkInDate = 'El check-in no puede ser anterior a hoy'
     }
-    // Horarios dentro de los configurados en la propiedad.
-    const p = selectedProperty
-    if (p && !inRange(data.checkInTime, p.checkInFrom, p.checkInTo)) {
-      newErrors.checkInTime = `Fuera del horario de la propiedad (${hourText(p.checkInFrom)} a ${hourText(p.checkInTo)} hs)`
-    }
-    if (p && !inRange(data.checkOutTime, p.checkOutFrom, p.checkOutTo)) {
-      newErrors.checkOutTime = `Fuera del horario de la propiedad (${hourText(p.checkOutFrom)} a ${hourText(p.checkOutTo)} hs)`
-    }
+    if (minNightsError && !newErrors.checkOutDate) newErrors.checkOutDate = minNightsError
     // Importes: todas las noches con precio en el calendario y cotización del dólar si hace falta.
     if (priceIssue) newErrors.valorNoches = priceIssue
     // Mascotas: la propiedad las tiene que aceptar y no superar su máximo.
@@ -553,7 +546,16 @@ function BookingForm() {
     // Traer lo último del servidor (reservas hechas desde otra computadora) antes de validar.
     setLoading(true)
     await pullFromServer().catch(() => undefined)
+    // Cotización vigente al momento de guardar (administración pudo cambiarla recién).
+    const fresh = rateIsLive && currentRate ? await refreshExchangeRate().catch(() => null) : null
     setLoading(false)
+    if (fresh?.rate && fresh.rate !== currentRate) {
+      window.alert(
+        `La cotización del dólar cambió: ahora es USD 1 = ARS ${fresh.rate.toLocaleString('es-AR', { maximumFractionDigits: 2 })} (${rateBasis(fresh)}).\n\n` +
+        'Los importes se recalcularon con el valor nuevo. Revisalos y guardá de nuevo.',
+      )
+      return
+    }
     const latest = loadReservations()
     setAllReservations(latest)
     if (!validateForm(latest)) {
@@ -624,6 +626,7 @@ function BookingForm() {
         restante: calc.restante,
         garantia: calc.garantia,
         exchangeRate,
+        exchangeRateBasis,
         pendingExpiresAt: data.status === 'PENDIENTE' && !data.pendingNoExpiry ? data.pendingExpiresAt : '',
         pendingNoExpiry: data.status === 'PENDIENTE' && data.pendingNoExpiry,
         createdAt: editingId ? editingCreatedAt : new Date().toISOString(),
@@ -662,12 +665,12 @@ function BookingForm() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <Navbar title="Reservas - Check and Point" />
+      <Navbar title="Reservas - Check and Home" />
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <div className="mb-8">
-          <Link href="/bookings" className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-gray-700 mb-4">
+          <Link href={backHref} className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-gray-700 mb-4">
             <ArrowLeft className="h-4 w-4 mr-2" />
-            Volver a Reservas
+            {fromSearch ? 'Volver a Disponibilidad' : 'Volver a Reservas'}
           </Link>
           <h1 className="text-3xl font-bold text-gray-900">
             {editingId ? 'Editar Reserva' : 'Formulario para crear Reservas'}
@@ -681,7 +684,7 @@ function BookingForm() {
               <p className="font-medium">Datos traídos de la cotización del {quoteDate(handoff.quotedAt)}</p>
               <p className="mt-1">
                 {quoteApplies
-                  ? 'Estadía, huéspedes, mascotas, cochera, importes y seña precargados. Completá el titular, la documentación, los horarios acordados y el comprobante de pago.'
+                  ? 'Estadía, huéspedes, mascotas, cochera, importes y seña precargados. Completá el titular, la documentación y el comprobante de pago.'
                   : 'Cambiaste la estadía o las condiciones de la cotización: los importes se recalcularon con los precios y la cotización del dólar actuales.'}
               </p>
               <p className="mt-1 text-xs text-indigo-700">Las fechas no quedan ocupadas hasta que guardes la reserva.</p>
@@ -783,7 +786,11 @@ function BookingForm() {
                     onChange={handleChange}
                     className={`mt-1 ${inputClass('checkOutDate')}`}
                   />
-                  {errors.checkOutDate && <p className="mt-2 text-sm text-red-600">{errors.checkOutDate}</p>}
+                  {errors.checkOutDate ? (
+                    <p className="mt-2 text-sm text-red-600">{errors.checkOutDate}</p>
+                  ) : minNightsError ? (
+                    <p className="mt-2 text-sm text-amber-700">{minNightsError}</p>
+                  ) : null}
                 </div>
                 <div>
                   <span className="block text-sm font-medium text-gray-700">Huéspedes: {guests}</span>
@@ -804,38 +811,20 @@ function BookingForm() {
                   )}
                   {errors.guests && <p className="mt-2 text-sm text-red-600">{errors.guests}</p>}
                 </div>
-                <div>
-                  <label htmlFor="checkInTime" className="block text-sm font-medium text-gray-700">Horario check-in</label>
-                  <TimeSelect
-                    id="checkInTime"
-                    className="mt-1"
-                    value={data.checkInTime}
-                    min={selectedProperty?.checkInFrom}
-                    max={selectedProperty?.checkInTo}
-                    onChange={v => { setData(prev => ({ ...prev, checkInTime: v })); setErrors(prev => ({ ...prev, checkInTime: '' })) }}
-                  />
-                  {errors.checkInTime ? (
-                    <p className="mt-2 text-sm text-red-600">{errors.checkInTime}</p>
-                  ) : selectedProperty?.checkInFrom && selectedProperty?.checkInTo ? (
-                    <p className="mt-1 text-xs text-gray-500">Horario de la propiedad: {hourText(selectedProperty.checkInFrom)} a {hourText(selectedProperty.checkInTo)} hs</p>
-                  ) : null}
-                </div>
-                <div>
-                  <label htmlFor="checkOutTime" className="block text-sm font-medium text-gray-700">Horario check-out</label>
-                  <TimeSelect
-                    id="checkOutTime"
-                    className="mt-1"
-                    value={data.checkOutTime}
-                    min={selectedProperty?.checkOutFrom}
-                    max={selectedProperty?.checkOutTo}
-                    onChange={v => { setData(prev => ({ ...prev, checkOutTime: v })); setErrors(prev => ({ ...prev, checkOutTime: '' })) }}
-                  />
-                  {errors.checkOutTime ? (
-                    <p className="mt-2 text-sm text-red-600">{errors.checkOutTime}</p>
-                  ) : selectedProperty?.checkOutFrom && selectedProperty?.checkOutTo ? (
-                    <p className="mt-1 text-xs text-gray-500">Horario de la propiedad: {hourText(selectedProperty.checkOutFrom)} a {hourText(selectedProperty.checkOutTo)} hs</p>
-                  ) : null}
-                </div>
+                {/* Horarios previstos: los cargados en la propiedad (no se piden en la reserva). */}
+                {([
+                  ['Horario check-in previsto', selectedProperty?.checkInFrom, selectedProperty?.checkInTo],
+                  ['Horario check-out previsto', selectedProperty?.checkOutFrom, selectedProperty?.checkOutTo],
+                ] as const).map(([label, from, to]) => (
+                  <div key={label}>
+                    <p className="block text-sm font-medium text-gray-700">{label}</p>
+                    <p className="mt-1 py-2 text-sm text-gray-900">
+                      {!selectedProperty
+                        ? <span className="text-gray-400">Elegí una propiedad</span>
+                        : <span className={from || to ? '' : 'text-gray-400'}>{scheduleText(from, to)}</span>}
+                    </p>
+                  </div>
+                ))}
               </div>
               {overlaps.property.length > 0 && !errors.checkInDate && (
                 <div className="mt-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
@@ -970,12 +959,16 @@ function BookingForm() {
               {data.currency === 'PESOS' && exchangeRate ? (
                 <p className="-mt-3 mb-6 text-xs text-gray-500">
                   Precios base en USD pasados a pesos con {rateText(exchangeRate)}
+                  {exchangeRateBasis ? ` · ${exchangeRateBasis}` : ''}
                   {keepOriginal ? ' (la de la reserva)'
                     : useQuoted ? ` (cotización del ${quoteDate(handoff!.quotedAt)})`
                       : currentRate ? ' (cotización vigente)' : ' (no se pudo obtener la vigente: se usa la de la cotización)'}.
                 </p>
               ) : data.currency !== 'PESOS' ? (
-                <p className="-mt-3 mb-6 text-xs text-gray-500">Importes en dólares (precio base en USD).</p>
+                <p className="-mt-3 mb-6 text-xs text-gray-500">
+                  Importes en dólares (precio base en USD).
+                  {exchangeRate ? ` Cotización registrada: ${rateText(exchangeRate)}${exchangeRateBasis ? ` · ${exchangeRateBasis}` : ''}.` : ''}
+                </p>
               ) : null}
 
               {priceChanged && quotedAmounts && nowAmounts && currentLines && (
@@ -1015,12 +1008,15 @@ function BookingForm() {
                   ) : keepOriginal ? (
                     <p className="mt-1 text-xs text-gray-500">Importes con los que se hizo la reserva. Se recalculan si cambiás la propiedad, las fechas, mascotas, cochera o moneda.</p>
                   ) : useQuoted ? (
-                    <p className="mt-1 text-xs text-gray-500">Precio de la cotización (tarifas del calendario en USD).</p>
+                    <p className="mt-1 text-xs text-gray-500">Precio de la cotización (tarifas del calendario en USD, con los planes de tarifa).</p>
                   ) : (
                     <p className="mt-1 text-xs text-gray-500">
                       Suma automática del precio de cada noche en el calendario (USD)
-                      {calc.nights > 0 && ` (${calc.nights} noche${calc.nights === 1 ? '' : 's'})`}.
+                      {calc.nights > 0 && ` (${calc.nights} noche${calc.nights === 1 ? '' : 's'})`}, con los planes de tarifa aplicados.
                     </p>
+                  )}
+                  {!keepOriginal && currentQuote && currentQuote.planEffects.length > 0 && (
+                    <p className="mt-1 text-xs text-indigo-700">Planes de tarifa: {currentQuote.planEffects.join(' · ')}</p>
                   )}
                   {!keepOriginal && priceIssue && !errors.valorNoches && (
                     <p className="mt-1 text-xs text-amber-600">
@@ -1326,7 +1322,7 @@ function BookingForm() {
 
           {/* Botones */}
           <div className="flex justify-end space-x-3">
-            <Link href="/bookings" className="inline-flex items-center px-6 py-3 border border-transparent text-base font-medium rounded-md shadow-sm text-white bg-red-600 hover:bg-red-700">
+            <Link href={backHref} className="inline-flex items-center px-6 py-3 border border-transparent text-base font-medium rounded-md shadow-sm text-white bg-red-600 hover:bg-red-700">
               Cancelar
             </Link>
             <button type="submit" disabled={loading || videoProgress !== null} className="inline-flex items-center px-6 py-3 border border-transparent text-base font-medium rounded-md shadow-sm text-white bg-green-600 hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed">

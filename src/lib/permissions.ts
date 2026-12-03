@@ -57,8 +57,10 @@ export function userTypeOf(user: { type?: string | null; role?: string } | null 
 
 // ---------- Páginas ----------
 
-/** Permiso necesario para cada ruta (la primera regla que coincide). */
-const ROUTE_RULES: { prefix: string; perm: Permission }[] = [
+/** Permiso necesario para cada ruta (la primera regla que coincide; null = cualquier sesión). */
+const ROUTE_RULES: { prefix: string; perm: Permission | null }[] = [
+  // Cotización del dólar: sólo administración entra y la configura (Oficina todavía no está operativo).
+  { prefix: '/settings/dolar', perm: 'admin.manage' },
   { prefix: '/users', perm: 'users.manage' },
   { prefix: '/units/new', perm: 'properties.edit' },
   { prefix: '/units/trash', perm: 'properties.edit' },

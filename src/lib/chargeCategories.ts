@@ -76,6 +76,16 @@ export function formatMoney(currency: string, amount: number | string): string {
   return `${currencySymbol(currency)} ${isNaN(n) ? '-' : n.toLocaleString('es-AR')}`
 }
 
+/**
+ * Importe pasado a otra moneda con la cotización (USD 1 = ARS usdArs): pesos redondeados a
+ * entero, dólares a 2 decimales. null si hace falta la cotización y no hay.
+ */
+export function convertMoney(amount: number, from: string, to: string, usdArs: number | null): number | null {
+  if (from === to) return amount
+  if (!usdArs) return null
+  return to === 'ARS' ? Math.round(amount * usdArs) : Math.round((amount / usdArs) * 100) / 100
+}
+
 /** "Categoría 1 — USD 50" / "Categoría 2 — Centro — USD 40" */
 export function categoryLabel(c: ChargeCategory): string {
   return [c.name, c.type === 'servicio' ? c.zona : '', formatMoney(c.currency, c.amount)].filter(Boolean).join(' — ')

@@ -137,7 +137,9 @@ export default function AvailabilityCalendar({ results, checkIn, checkOut, data,
                     const n = nightInfo(p, d, data, confirmed)
                     const asked = d >= checkIn && d < checkOut
                     const who = n.reservation ? ` · ${`${n.reservation.firstName} ${n.reservation.lastName}`.trim()}` : ''
-                    const price = n.price !== null ? ` · ${money(n.price)}` : ''
+                    // Noches de la estadía buscada: precio con los planes de tarifa (el de la cotización).
+                    const nightPrice = q.nightly.find(x => x.date === d)?.price ?? n.price
+                    const price = nightPrice !== null ? ` · ${money(nightPrice)}` : ''
                     return (
                       <td key={d} className="px-0.5 py-1">
                         <span
@@ -152,6 +154,8 @@ export default function AvailabilityCalendar({ results, checkIn, checkOut, data,
                   <td className="px-3 py-2 text-right whitespace-nowrap">
                     {!q.available ? (
                       <span className="font-medium text-amber-700">Disponibilidad parcial</span>
+                    ) : !q.meetsMinNights ? (
+                      <span className="font-medium text-amber-700" title={q.minNightsIssue}>Mínimo {q.minNights} noches</span>
                     ) : !priced ? (
                       <span className="text-amber-700">{q.missingRates.length ? 'Faltan tarifas' : 'Falta cotización'}</span>
                     ) : (

@@ -132,7 +132,9 @@ export function runSearch(
       const quote = quoteStay(property, { checkIn: c.checkIn, checkOut: c.checkOut, adults: c.adults, minors: c.minors, pets: c.pets }, data)
       return { property, quote, freeNights: quote.nightCount - quote.occupied.length }
     })
-    .filter(({ quote }) => (partial || quote.available) && quote.fitsGuests && quote.acceptsPets)
+    // Tarjetas: libres toda la estadía y cumpliendo el mínimo de noches de los planes.
+    // Calendario (partial): también las parciales y las que no cumplen el mínimo (se avisa).
+    .filter(({ quote }) => (partial || (quote.available && quote.meetsMinNights)) && quote.fitsGuests && quote.acceptsPets)
     .filter(({ property, quote }) => matchesFilters(property, quote, filters, data.usdArs))
     .sort((a, b) =>
       Number(b.quote.available) - Number(a.quote.available) ||

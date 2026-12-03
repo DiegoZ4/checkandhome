@@ -52,7 +52,7 @@ export default function PropertyDetailPage() {
   if (property === null) {
     return (
       <div className="min-h-screen bg-gray-50">
-        <Navbar title="Propiedades - Check and Point" />
+        <Navbar title="Propiedades - Check and Home" />
         <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8 text-center">
           <p className="text-gray-600">No se encontró la propiedad.</p>
           <Link href="/units" className="mt-4 inline-flex items-center text-sm font-medium text-indigo-600 hover:text-indigo-800">
@@ -82,27 +82,28 @@ export default function PropertyDetailPage() {
     {
       label: `Limpieza${categoryName(p.charges?.limpiezaCategoryId)}`,
       value: current.limpieza || '',
-      currency: categoryOf(p.charges?.limpiezaCategoryId)?.currency || p.chargesCurrency,
+      currency: categoryOf(p.charges?.limpiezaCategoryId)?.currency || p.charges?.limpiezaCurrency || p.chargesCurrency,
     },
     {
       label: `Servicio${categoryName(p.charges?.servicioCategoryId)}`,
       value: current.servicio || '',
-      currency: categoryOf(p.charges?.servicioCategoryId)?.currency || p.chargesCurrency,
+      currency: categoryOf(p.charges?.servicioCategoryId)?.currency || p.charges?.servicioCurrency || p.chargesCurrency,
     },
     {
       label: 'Mascotas (por mascota y por estadía)',
       value: p.amenities?.mascotas ? current.mascotas || '' : '',
       currency: pet.amount ? pet.currency : p.chargesCurrency,
     },
-    { label: 'Cochera', value: p.charges?.cochera, currency: p.chargesCurrency },
-    { label: 'Depósito', value: p.charges?.deposito, currency: p.chargesCurrency },
-    { label: 'Depósito joven', value: p.charges?.depositoJoven, currency: p.chargesCurrency },
+    // Cochera y depósitos: siempre en USD.
+    { label: 'Cochera', value: p.charges?.cochera, currency: 'USD' },
+    { label: 'Depósito', value: p.charges?.deposito, currency: 'USD' },
+    { label: 'Depósito joven', value: p.charges?.depositoJoven, currency: 'USD' },
   ].filter(c => c.value)
   const hasBank = Object.values(p.bank || {}).some(Boolean)
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <Navbar title="Propiedades - Check and Point" />
+      <Navbar title="Propiedades - Check and Home" />
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <div className="mb-8">
           <Link

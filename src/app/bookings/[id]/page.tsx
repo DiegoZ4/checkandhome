@@ -16,9 +16,10 @@ import {
   pendingExpiryLabel,
   receivedOf,
 } from '@/lib/reservations'
-import { loadProperties } from '@/lib/properties'
+import { loadProperties, scheduleText } from '@/lib/properties'
 import { buildReservationSummary, copyText } from '@/lib/reservationSummary'
 import { canCurrent } from '@/lib/permissions'
+import { formatDay } from '@/lib/rates'
 
 const Field = ({ label, value }: { label: string; value: React.ReactNode }) => (
   <div>
@@ -48,7 +49,7 @@ export default function ReservationDetailPage() {
   }, [id])
 
   const formatDate = (dateString: string) =>
-    dateString ? new Date(dateString).toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '-'
+    formatDay(dateString) // sin pasar por UTC (si no, en Argentina muestra el día anterior)
 
   const money = (value: number) => value.toLocaleString('es-AR')
 
@@ -59,7 +60,7 @@ export default function ReservationDetailPage() {
   if (reservation === null) {
     return (
       <div className="min-h-screen bg-gray-50">
-        <Navbar title="Reservas - Check and Point" />
+        <Navbar title="Reservas - Check and Home" />
         <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8 text-center">
           <p className="text-gray-600">No se encontró la reserva.</p>
           <Link href="/bookings" className="mt-4 inline-flex items-center text-sm font-medium text-indigo-600 hover:text-indigo-800">
@@ -71,10 +72,15 @@ export default function ReservationDetailPage() {
   }
 
   const r = reservation
+  const property = loadProperties().find(p => String(p.id) === String(r.propertyId))
+
+  // Horario previsto = el de la propiedad. Las reservas viejas pueden tener una hora
+  // registrada a mano (el formulario ya no la pide): se muestra al lado.
+  const planned = (from?: string, to?: string, registered?: string) =>
+    `${property ? scheduleText(from, to) : '-'}${registered ? ` (registrado: ${registered} hs)` : ''}`
 
   // Copia el texto de la reserva (con los horarios y el depósito del alojamiento).
   const handleCopy = async () => {
-    const property = loadProperties().find(p => String(p.id) === String(r.propertyId))
     const ok = await copyText(buildReservationSummary(r, property))
     setCopyState(ok ? 'ok' : 'error')
     setTimeout(() => setCopyState('idle'), 2500)
@@ -85,7 +91,7 @@ export default function ReservationDetailPage() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <Navbar title="Reservas - Check and Point" />
+      <Navbar title="Reservas - Check and Home" />
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <div className="mb-8">
           <Link href="/bookings" className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-gray-700 mb-4">
@@ -139,8 +145,8 @@ export default function ReservationDetailPage() {
               <Field label="Propiedad" value={r.propertyName} />
               <Field label="Fecha check-in" value={formatDate(r.checkInDate)} />
               <Field label="Fecha check-out" value={formatDate(r.checkOutDate)} />
-              <Field label="Horario check-in" value={r.checkInTime} />
-              <Field label="Horario check-out" value={r.checkOutTime} />
+              <Field label="Horario check-in previsto" value={planned(property?.checkInFrom, property?.checkInTo, r.checkInTime)} />
+              <Field label="Horario check-out previsto" value={planned(property?.checkOutFrom, property?.checkOutTo, r.checkOutTime)} />
               <Field
                 label="Cantidad de huéspedes"
                 value={r.adults !== undefined
@@ -194,7 +200,10 @@ export default function ReservationDetailPage() {
               <Field label="Restante" value={amount(r.restante)} />
               {!!r.garantia && <Field label="Garantía reembolsable (aparte)" value={amount(r.garantia)} />}
               {!!r.exchangeRate && (
-                <Field label="Tipo de cambio" value={`USD 1 = ARS ${r.exchangeRate.toLocaleString('es-AR', { maximumFractionDigits: 2 })}`} />
+                <Field
+                  label="Tipo de cambio (al registrarla)"
+                  value={`USD 1 = ARS ${r.exchangeRate.toLocaleString('es-AR', { maximumFractionDigits: 2 })}${r.exchangeRateBasis ? ` · ${r.exchangeRateBasis}` : ''}`}
+                />
               )}
             </div>
           </Section>

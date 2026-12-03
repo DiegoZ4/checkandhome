@@ -17,6 +17,7 @@ import {
 } from '@/lib/reservations'
 import { loadProperties, Property, ZONAS, PROPERTY_TYPES, AMENITIES } from '@/lib/properties'
 import { canCurrent } from '@/lib/permissions'
+import { formatDay } from '@/lib/rates'
 
 const BEDROOM_BUCKETS = ['1', '2', '3', '4', '+ de 5'] as const
 
@@ -28,6 +29,9 @@ function matchesBedroomBucket(bedrooms: string, bucket: string) {
 export default function BookingsPage() {
   const [reservations, setReservations] = useState<Reservation[]>([])
   const [loading, setLoading] = useState(true)
+
+  // Búsqueda rápida (se aplica mientras se escribe): ID, huésped, DNI, teléfono o propiedad.
+  const [fText, setFText] = useState('')
 
   // Buscador avanzado
   const [showAdvanced, setShowAdvanced] = useState(false)
@@ -77,8 +81,8 @@ export default function BookingsPage() {
     }
   }
 
-  const formatDate = (dateString: string) =>
-    dateString ? new Date(dateString).toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '-'
+  // "2026-12-18" -> "18/12/2026" (sin pasar por UTC: si no, en Argentina muestra el día anterior).
+  const formatDate = formatDay
 
   const money = (value: number) => (value ? value.toLocaleString('es-AR') : '0')
   const currencySymbol = (currency: string) => (currency === 'PESOS' ? '$' : 'US$')
@@ -107,7 +111,26 @@ export default function BookingsPage() {
     setApplied(null)
   }
 
+  // Sin mayúsculas ni acentos ("Peña" = "pena").
+  const norm = (v: unknown) =>
+    String(v ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+  const digits = (v: unknown) => String(v ?? '').replace(/\D/g, '')
+  const matchesText = (r: Reservation) => {
+    const words = norm(fText).split(/\s+/).filter(Boolean)
+    if (!words.length) return true
+    const haystack = norm([r.id, r.firstName, r.lastName, r.dni, r.phone, r.propertyName].join(' '))
+    const haystackDigits = `${digits(r.dni)} ${digits(r.phone)}`
+    // Cada palabra tiene que aparecer en algún dato. Un número (DNI, teléfono) también se
+    // encuentra escrito con o sin puntos / guiones: "40.555.373" = "40555373".
+    return words.every(w => {
+      if (haystack.includes(w)) return true
+      const isNumber = /^[\d.\-]+$/.test(w) && digits(w).length > 0
+      return isNumber && haystackDigits.includes(digits(w))
+    })
+  }
+
   const filtered = reservations.filter(r => {
+    if (!matchesText(r)) return false
     if (!applied) return true
     if (applied.property && !r.propertyName.toLowerCase().includes(applied.property)) return false
     if (applied.checkIn && r.checkInDate < applied.checkIn) return false
@@ -197,7 +220,7 @@ export default function BookingsPage() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <Navbar title="Reservas - Check and Point" />
+      <Navbar title="Reservas - Check and Home" />
       <div className="max-w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {/* Header */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6">
@@ -205,7 +228,7 @@ export default function BookingsPage() {
             <Calendar className="h-8 w-8 text-indigo-600 mr-3" />
             <h1 className="text-3xl font-bold text-gray-900">Reservas</h1>
           </div>
-          <div className="mt-4 sm:mt-0">
+          {canEdit && <div className="mt-4 sm:mt-0">
             <Link
               href="/bookings/new"
               className="inline-flex items-center px-4 py-2 border border-transparent shadow-sm text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700"
@@ -213,7 +236,7 @@ export default function BookingsPage() {
               <Plus className="h-4 w-4 mr-2" />
               Agregar Reserva
             </Link>
-          </div>
+          </div>}
         </div>
 
         {/* Buscador */}
@@ -225,13 +248,22 @@ export default function BookingsPage() {
                 <Search className="h-5 w-5 text-gray-400" />
               </div>
               <input
-                type="text"
-                value={fProperty}
-                onChange={(e) => setFProperty(e.target.value)}
-                onFocus={() => setShowAdvanced(true)}
-                className="block w-full pl-10 rounded-full border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm text-black"
-                placeholder="Buscar reserva..."
+                type="search"
+                value={fText}
+                onChange={(e) => setFText(e.target.value)}
+                className="block w-full pl-10 pr-9 rounded-full border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm text-black"
+                placeholder="Buscar por nombre, apellido, DNI, teléfono, N° o propiedad..."
               />
+              {fText && (
+                <button
+                  type="button"
+                  onClick={() => setFText('')}
+                  className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-600"
+                  title="Borrar búsqueda"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
             </div>
             <button
               onClick={() => setShowAdvanced(s => !s)}
@@ -341,7 +373,7 @@ export default function BookingsPage() {
               <p className="mt-1 text-sm text-gray-500">
                 {reservations.length === 0 ? 'Comienza agregando una nueva reserva.' : 'Prueba con otros criterios de búsqueda.'}
               </p>
-              {reservations.length === 0 && (
+              {reservations.length === 0 && canEdit && (
                 <div className="mt-6">
                   <Link href="/bookings/new" className="inline-flex items-center px-4 py-2 border border-transparent shadow-sm text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700">
                     <Plus className="h-4 w-4 mr-2" />

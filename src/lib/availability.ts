@@ -10,7 +10,10 @@
 //   Para ofrecer la estadía, todas las noches tienen que estar libres.
 // - Las reservas PENDIENTES no ocupan noches: sólo se informa cuántas se superponen
 //   (las vencidas no se cuentan).
-// - Precios base en USD: la tarifa de cada noche es la cargada en el calendario.
+// - Precios base en USD: la tarifa de cada noche es la cargada en el calendario, con los
+//   planes de tarifa de esa noche aplicados (variación, fin de semana, descuentos por
+//   duración y proximidad; ver ratePlans.ts).
+// - Planes: mínimo de noches / según día de entrada. Si no se cumple, no se puede ofrecer.
 // - Cargos por estadía (una sola vez): limpieza y servicio de check-in/out según las
 //   categorías del departamento, y mascotas (precio por mascota × cantidad).
 // - Promedio por noche = total de la estadía / noches (incluye los cargos prorrateados).
@@ -18,7 +21,8 @@
 // - Depósito de garantía aparte (reembolsable): no suma a ningún total.
 // - Pesos: equivalente con la cotización vigente del sistema (USD 1 = ARS rate).
 
-import { addDays, dateKey, getEntry, getEntryStatus, type RatesMap } from './rates'
+import { addDays, dateKey, getEntry, getEntryStatus, type RatePlan, type RatesMap } from './rates'
+import { daysUntil, minNightsIssue, minNightsRule, planNightPrice, plansOf } from './ratePlans'
 import { isPendingExpired, type Reservation } from './reservations'
 import type { Property } from './properties'
 import type { ChargeCategory, PetCharge } from './chargeCategories'
@@ -31,6 +35,8 @@ export interface AvailabilityData {
   reservations: Reservation[]
   categories: ChargeCategory[]
   petCharge: PetCharge
+  /** Planes de tarifa (los que se aplican a cada noche están en RateEntry.planIds). */
+  plans?: RatePlan[]
   /** Cotización vigente: pesos por dólar. null si todavía no se pudo obtener. */
   usdArs: number | null
 }
@@ -57,8 +63,14 @@ export interface StayQuote {
   fitsGuests: boolean // adultos + menores <= capacidad
   acceptsPets: boolean // pide mascotas y el depto las acepta (o no pide)
 
+  // Planes de tarifa
+  minNights: number // mínimo que exigen los planes (0 = sin mínimo)
+  meetsMinNights: boolean
+  minNightsIssue: string // por qué no se cumple ('' si se cumple)
+  planEffects: string[] // reglas de precio aplicadas (para mostrar en la cotización)
+
   // Precio (todo en USD)
-  nightly: { date: string; price: number | null }[]
+  nightly: { date: string; price: number | null; basePrice: number | null }[]
   missingRates: string[] // noches sin tarifa en el calendario
   lodging: number
   cleaning: number
@@ -146,13 +158,26 @@ export function quoteStay(property: Property, req: StayRequest, data: Availabili
   const nightly: StayQuote['nightly'] = []
   const missingRates: string[] = []
   let lodging = 0
-  for (const date of nights) {
-    const { state, price } = nightInfo(property, date, data, confirmed)
+  // Planes de tarifa de cada noche: mínimo de noches y precio.
+  const allPlans = data.plans || []
+  const byNight = nights.map(date => ({ date, plans: plansOf(getEntry(data.rates, pid, date)?.planIds, allPlans) }))
+  const rule = minNightsRule(byNight)
+  const planCtx = { nightCount, daysUntilCheckIn: daysUntil(req.checkIn, dateKey(new Date())) }
+  const effects = new Set<string>()
+  nights.forEach((date, i) => {
+    const { state, price: basePrice } = nightInfo(property, date, data, confirmed)
     if (state !== 'libre') occupied.push({ date, reason: state })
-    nightly.push({ date, price })
+    let price = basePrice
+    if (basePrice !== null && byNight[i].plans.length) {
+      const r = planNightPrice(basePrice, date, byNight[i].plans, planCtx)
+      price = round2(r.price)
+      r.effects.forEach(e => effects.add(e))
+    }
+    nightly.push({ date, price, basePrice })
     if (price === null) missingRates.push(date)
     else lodging += price
-  }
+  })
+  const minIssue = minNightsIssue(nightCount, rule)
   const pendingCount = data.reservations.filter(
     r => r.status === 'PENDIENTE' && !isPendingExpired(r) && String(r.propertyId) === pid &&
       overlaps(req.checkIn, req.checkOut, r.checkInDate, r.checkOutDate),
@@ -178,10 +203,10 @@ export function quoteStay(property: Property, req: StayRequest, data: Availabili
   const serviceCat = cat(property.charges?.servicioCategoryId)
   const cleaning = cleaningCat
     ? usd(cleaningCat.amount, cleaningCat.currency)
-    : usd(num(property.charges?.limpieza), property.chargesCurrency)
+    : usd(num(property.charges?.limpieza), property.charges?.limpiezaCurrency || property.chargesCurrency)
   const service = serviceCat
     ? usd(serviceCat.amount, serviceCat.currency)
-    : usd(num(property.charges?.servicio), property.chargesCurrency)
+    : usd(num(property.charges?.servicio), property.charges?.servicioCurrency || property.chargesCurrency)
   const petUnit = data.petCharge.amount
     ? usd(num(data.petCharge.amount), data.petCharge.currency)
     : usd(num(property.charges?.mascotas), property.chargesCurrency)
@@ -192,9 +217,10 @@ export function quoteStay(property: Property, req: StayRequest, data: Availabili
 
   // ---- Cochera (aparte) y depósito (aparte, reembolsable) ----
   const garageOffered = !!property.amenities?.cochera && num(property.charges?.cochera) > 0
-  const garageAmount = garageOffered ? usd(num(property.charges?.cochera), property.chargesCurrency) : 0
+  // Cochera y depósito se cargan siempre en USD.
+  const garageAmount = garageOffered ? num(property.charges?.cochera) : 0
   const garageRequested = !!req.garage && garageOffered
-  const deposit = usd(num(property.charges?.deposito), property.chargesCurrency)
+  const deposit = num(property.charges?.deposito)
 
   const available = nightCount > 0 && occupied.length === 0
   return {
@@ -205,6 +231,10 @@ export function quoteStay(property: Property, req: StayRequest, data: Availabili
     pendingCount,
     fitsGuests,
     acceptsPets,
+    minNights: rule.minNights,
+    meetsMinNights: !minIssue,
+    minNightsIssue: minIssue,
+    planEffects: [...effects],
     nightly,
     missingRates,
     lodging: round2(lodging),
@@ -221,7 +251,7 @@ export function quoteStay(property: Property, req: StayRequest, data: Availabili
     },
     deposit: round2(deposit),
     needsRate,
-    bookable: available && missingRates.length === 0 && fitsGuests && acceptsPets && !needsRate,
+    bookable: available && missingRates.length === 0 && fitsGuests && acceptsPets && !needsRate && !minIssue,
   }
 }
 

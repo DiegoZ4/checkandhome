@@ -18,6 +18,7 @@ export interface QuoteHandoff {
   garage: boolean // el huésped pidió cochera y se sumó al total
   unit: Unit // moneda en que se mostró la cotización
   usdArs: number | null // cotización aplicada (congelada al abrir el detalle)
+  rateBasis?: string | null // su criterio: "Dólar oficial · Promedio", "Valor manual"…
   quotedAt: string // ISO
   usd: UsdLines // importes cotizados, base USD
   senaPct: SenaPct

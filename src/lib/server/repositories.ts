@@ -3,6 +3,8 @@ import { prisma } from '@/lib/prisma'
 import { BadItemError, FieldSpec, fromRow, Item, toBigId, toRow } from './mapping'
 import { deletePhotosOf, linkPhotos, normalizePhotoList } from './photos'
 import { deleteVideosOf, linkVideo } from './videos'
+import { minNightsIssue, minNightsRule, nightsBetween, plansOf } from '@/lib/ratePlans'
+import type { RatePlan } from '@/lib/rates'
 
 /**
  * Repositorios por entidad. Todos exponen la misma interfaz:
@@ -135,6 +137,26 @@ async function checkAvailability(item: Item) {
   if (cocheraId && !(sameDates && prev!.cocheraEnabled && prev!.cocheraId === cocheraId)) {
     const clash = await prisma.reservation.findFirst({ where: { ...overlapping, cocheraEnabled: true, cocheraId } })
     if (clash) throw new BadItemError(`La cochera ya está reservada ${who(clash)}. No se guardaron los cambios.`)
+  }
+
+  // Planes de tarifa del calendario: mínimo de noches (general y según el día de entrada).
+  // Sólo para estadías nuevas o con otra propiedad / fechas: una reserva ya guardada no se
+  // bloquea por un plan que se aplicó después.
+  const sameStay = !!prev && prev.propertyId === propertyId && prev.checkInDate === checkIn && prev.checkOutDate === checkOut
+  if (!sameStay) {
+    const nights = nightsBetween(checkIn, checkOut)
+    const entries = await prisma.rateEntry.findMany({ where: { propertyId, date: { gte: checkIn, lt: checkOut } } })
+    const idsOf = (v: unknown) => (Array.isArray(v) ? v.map(String) : [])
+    const planIds = new Set(entries.flatMap((e) => idsOf(e.planIds)))
+    if (planIds.size) {
+      const plans = (await ratePlans.list()).filter((p) => planIds.has(String(p.id))) as unknown as RatePlan[]
+      const byNight = nights.map((date) => ({
+        date,
+        plans: plansOf(idsOf(entries.find((e) => e.date === date)?.planIds), plans),
+      }))
+      const issue = minNightsIssue(nights.length, minNightsRule(byNight))
+      if (issue) throw new BadItemError(`${issue} No se guardaron los cambios.`)
+    }
   }
 }
 

@@ -1,8 +1,8 @@
-# Integración con API de Airbnb - Check and Point
+# Integración con API de Airbnb - Check and Home
 
 ## 📋 Resumen
 
-Se ha implementado una sección completa de configuración para integrar API keys de Airbnb en el sistema Check and Point, permitiendo la sincronización automática de propiedades, calendarios y reservas.
+Se ha implementado una sección completa de configuración para integrar API keys de Airbnb en el sistema Check and Home, permitiendo la sincronización automática de propiedades, calendarios y reservas.
 
 ## 🚀 Nuevas Funcionalidades
 
@@ -152,7 +152,7 @@ interface UserSettings {
 
 ### Conversión de Datos
 
-Los datos se convierten automáticamente al formato interno de Check and Point:
+Los datos se convierten automáticamente al formato interno de Check and Home:
 
 - Se mantienen referencias al ID original (externalId)
 - Se marcan con la fuente 'airbnb'

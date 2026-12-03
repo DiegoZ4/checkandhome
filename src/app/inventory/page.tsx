@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react'
 import { Package, Plus, Filter, TrendingDown, TrendingUp, AlertTriangle, Eye, Edit, Trash2 } from 'lucide-react'
 import Link from 'next/link'
 import Navbar from '@/components/Navbar'
+import { formatDay } from '@/lib/rates'
 
 interface InventoryItem {
   id: number
@@ -112,13 +113,8 @@ export default function InventoryPage() {
   const lowStockItems = inventory.filter(item => item.currentStock <= item.minStock)
   const totalValue = inventory.reduce((sum, item) => sum + (item.currentStock * item.cost), 0)
 
-  const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString('es-ES', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric'
-    })
-  }
+  // "2026-12-18" -> "18/12/2026" (sin pasar por UTC: si no, en Argentina muestra el día anterior).
+  const formatDate = (dateString: string) => formatDay(dateString)
 
   if (loading) {
     return (

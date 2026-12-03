@@ -296,7 +296,7 @@ export default function RatesCalendarPage() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <Navbar title="Tarifas y Disponibilidad - Check and Point" />
+      <Navbar title="Tarifas y Disponibilidad - Check and Home" />
       <div className="max-w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {/* Con el panel abierto se reserva el ancho del drawer para que la grilla siga
             visible. Va en su propio wrapper: en el div de arriba, `lg:px-8` le ganaría

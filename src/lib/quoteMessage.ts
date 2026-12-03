@@ -61,7 +61,7 @@ export function buildQuoteMessage(p: Property, q: StayQuote, req: StayRequest, s
 
   lines.push(
     '',
-    ars ? 'Importes en pesos al día de hoy, sujetos a la cotización del dólar oficial.' : 'Importes en dólares estadounidenses.',
+    ars ? 'Importes en pesos al día de hoy, sujetos a la cotización del dólar.' : 'Importes en dólares estadounidenses.',
     'Disponibilidad sujeta a confirmación al reservar.',
   )
   return lines.join('\n')

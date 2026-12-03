@@ -15,7 +15,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Check and Point - Sistema de Gestión de Reservas",
+  title: "Check and Home - Sistema de Gestión de Reservas",
   description: "Sistema completo de gestión de reservas y propiedades con integración de channel manager",
 };
 

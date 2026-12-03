@@ -111,6 +111,19 @@ export const MONTH_NAMES = [
 
 export const WEEKDAY_NAMES = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo']
 
+/**
+ * Fecha para mostrar: "2026-12-18" -> "18/12/2026". Las fechas sin hora (check-in, check-out,
+ * gastos) se leen tal cual: `new Date("2026-12-18")` las toma como medianoche UTC y en
+ * Argentina (UTC-3) muestra el día anterior. Un ISO con hora se muestra en hora local.
+ */
+export function formatDay(value: string | null | undefined): string {
+  if (!value) return '-'
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+  if (m) return `${m[3]}/${m[2]}/${m[1]}`
+  const d = new Date(value)
+  return isNaN(d.getTime()) ? value : d.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' })
+}
+
 export function addDays(date: Date, days: number): Date {
   const d = new Date(date)
   d.setDate(d.getDate() + days)

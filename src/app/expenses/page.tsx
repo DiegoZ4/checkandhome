@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react'
 import { Receipt, Plus, Filter, DollarSign, Calendar, Tag, Edit, Trash2, Eye } from 'lucide-react'
 import Link from 'next/link'
 import Navbar from '@/components/Navbar'
+import { formatDay } from '@/lib/rates'
 interface Expense {
   id: number
   description: string
@@ -81,13 +82,8 @@ export default function ExpensesPage() {
 
   const totalExpenses = filteredExpenses.reduce((sum, expense) => sum + expense.amount, 0)
 
-  const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString('es-ES', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric'
-    })
-  }
+  // "2026-12-18" -> "18/12/2026" (sin pasar por UTC: si no, en Argentina muestra el día anterior).
+  const formatDate = (dateString: string) => formatDay(dateString)
 
   if (loading) {
     return (
@@ -102,7 +98,7 @@ export default function ExpensesPage() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <Navbar title="Gastos - Check and Point" />
+      <Navbar title="Gastos - Check and Home" />
       
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {/* Header */}

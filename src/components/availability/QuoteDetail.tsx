@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { rateBasis, useExchangeRate } from '@/lib/exchangeRate'
 import { useRouter } from 'next/navigation'
 import { ArrowLeft, Calendar, CalendarPlus, Check, CheckCircle2, ChevronLeft, ChevronRight, Copy, Home, Images, MapPin, ShieldCheck, X } from 'lucide-react'
 import { buildQuoteMessage, quotedTotal, senaAmount, type SenaPct } from '@/lib/quoteMessage'
@@ -34,19 +35,23 @@ function Row({ label, value, strong = false, hint }: { label: string; value: str
  * Usa quoteStay (el mismo cálculo que las tarjetas). La cochera se suma al total a
  * pagar sólo si el huésped la pide; el depósito de garantía va aparte.
  */
-export default function QuoteDetail({ property: p, request, data, unit, onUnit, onBack }: {
+export default function QuoteDetail({ property: p, request, data, unit, onUnit, onBack, initial }: {
   property: Property
   request: StayRequest
   data: AvailabilityData
   unit: Unit
   onUnit: (u: Unit) => void
   onBack: () => void
+  /** Al volver del formulario de reserva: la cotización que se había armado (cochera, seña, dólar). */
+  initial?: { garage: boolean; senaPct: SenaPct; usdArs: number | null; rateBasis?: string | null; quotedAt: string }
 }) {
-  const [garage, setGarage] = useState(!!request.garage)
+  const [garage, setGarage] = useState(initial?.garage ?? !!request.garage)
   // Cotización del dólar del momento en que se abre la cotización: el equivalente en pesos
   // corresponde a ese momento (si la cotización cambia después, esta no se mueve).
-  const [quotedAt] = useState(() => new Date())
-  const [frozenRate] = useState(() => data.usdArs)
+  const [quotedAt] = useState(() => (initial ? new Date(initial.quotedAt) : new Date()))
+  const [frozenRate] = useState(() => initial?.usdArs ?? data.usdArs)
+  const { info: rateInfo } = useExchangeRate()
+  const [frozenBasis] = useState(() => (initial ? initial.rateBasis ?? null : rateInfo?.rate ? rateBasis(rateInfo) : null))
   const rate = frozenRate ?? data.usdArs
   const quoteData = { ...data, usdArs: rate }
   const q = quoteStay(p, { ...request, garage }, quoteData)
@@ -59,9 +64,9 @@ export default function QuoteDetail({ property: p, request, data, unit, onUnit, 
   const [viewer, setViewer] = useState<number | null>(null) // foto ampliada (índice)
 
   // Seña y copia de la cotización. La seña elegida se usará también al pasar al formulario.
-  const [senaPct, setSenaPct] = useState<SenaPct>(10)
+  const [senaPct, setSenaPct] = useState<SenaPct>(initial?.senaPct ?? 10)
   const [copied, setCopied] = useState<'idle' | 'ok' | 'error'>('idle')
-  const canQuote = q.available && q.missingRates.length === 0 && !q.needsRate
+  const canQuote = q.available && q.meetsMinNights && q.missingRates.length === 0 && !q.needsRate
   const copyQuote = async () => {
     const ok = await copyText(buildQuoteMessage(p, q, { ...request, garage }, senaPct, rate))
     setCopied(ok ? 'ok' : 'error')
@@ -73,6 +78,7 @@ export default function QuoteDetail({ property: p, request, data, unit, onUnit, 
   const router = useRouter()
   const [canBook] = useState(() => canCurrent('bookings.edit'))
   const bookBlocked = !q.available ? 'El departamento no está libre toda la estadía.'
+    : !q.meetsMinNights ? q.minNightsIssue
     : q.missingRates.length ? 'Faltan tarifas en el calendario.'
       : q.needsRate ? 'Falta la cotización del dólar.'
         : !q.fitsGuests ? 'Supera la capacidad del departamento.'
@@ -90,6 +96,7 @@ export default function QuoteDetail({ property: p, request, data, unit, onUnit, 
       garage: q.garage.requested,
       unit: ars ? 'ARS' : 'USD',
       usdArs: rate,
+      rateBasis: frozenBasis,
       quotedAt: quotedAt.toISOString(),
       usd: {
         lodging: q.lodging,
@@ -193,6 +200,12 @@ export default function QuoteDetail({ property: p, request, data, unit, onUnit, 
                 Para ofrecer otro período, cambiá la entrada y la salida en la barra de búsqueda y volvé a buscar.
               </p>
             </div>
+          ) : !q.meetsMinNights ? (
+            // Plan de tarifa con mínimo de noches: no se cotiza ni se puede reservar.
+            <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+              <p className="font-semibold">No cumple el mínimo de noches</p>
+              <p className="mt-1 text-xs">{q.minNightsIssue} Cambiá la entrada o la salida en la barra de búsqueda y volvé a buscar.</p>
+            </div>
           ) : (q.missingRates.length > 0 || q.needsRate) ? (
             <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
               {q.missingRates.length
@@ -202,7 +215,11 @@ export default function QuoteDetail({ property: p, request, data, unit, onUnit, 
           ) : (
           <div className="mt-3 divide-y divide-gray-100">
             <div>
-              <Row label={`Alojamiento · ${plural(q.nightCount, 'noche', 'noches')}`} value={money(q.lodging)} />
+              <Row
+                label={`Alojamiento · ${plural(q.nightCount, 'noche', 'noches')}`}
+                value={money(q.lodging)}
+                hint={q.planEffects.length ? `Planes de tarifa: ${q.planEffects.join(' · ')}` : undefined}
+              />
               <Row label="Limpieza" value={money(q.cleaning)} />
               <Row label="Servicio de check-in / check-out" value={money(q.service)} />
               {q.pets > 0 && <Row label={`${plural(pets, 'mascota', 'mascotas')} por estadía`} value={money(q.pets)} />}
@@ -262,6 +279,7 @@ export default function QuoteDetail({ property: p, request, data, unit, onUnit, 
             {unit === 'ARS' && rate ? (
               <>
                 Tipo de cambio aplicado: <b className="text-gray-700">USD 1 = ARS {rate.toLocaleString('es-AR', { maximumFractionDigits: 2 })}</b>
+                {frozenBasis && ` (${frozenBasis})`}
                 {' '}· cotización del {quotedAt.toLocaleString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}.
                 {' '}Precio base en dólares.
               </>

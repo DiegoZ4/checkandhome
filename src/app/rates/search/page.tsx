@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ArrowLeft, Search, SlidersHorizontal, X } from 'lucide-react'
 import Link from 'next/link'
 import Navbar from '@/components/Navbar'
@@ -12,13 +12,13 @@ import QuoteDetail from '@/components/availability/QuoteDetail'
 import UnitToggle from '@/components/availability/UnitToggle'
 import AvailabilityCalendar, { startFor, type CalendarSpan } from '@/components/availability/AvailabilityCalendar'
 import { AMENITIES, loadProperties } from '@/lib/properties'
-import { loadAvailabilityData } from '@/lib/exchangeRate'
+import { loadAvailabilityData, useExchangeRate } from '@/lib/exchangeRate'
 import { stayNights, type Unit } from '@/lib/availability'
 import { NO_FILTERS, runSearch, zonesOf, type ExtraFilters, type SearchResult } from '@/lib/availabilitySearch'
+import { loadSearchState, saveSearchState, type SortKey } from '@/lib/searchState'
+import { loadQuoteHandoff } from '@/lib/quoteHandoff'
 
 const amenityName = (id: string) => AMENITIES.find(a => a.id === id)?.name || id
-
-type SortKey = 'totalAsc' | 'totalDesc' | 'nightAsc'
 const SORTS: { id: SortKey; name: string }[] = [
   { id: 'totalAsc', name: 'Menor precio total' },
   { id: 'totalDesc', name: 'Mayor precio total' },
@@ -63,19 +63,32 @@ export default function AvailabilitySearchPage() {
   const [properties, setProperties] = useState(() => loadProperties())
   const zones = useMemo(() => zonesOf(properties), [properties])
   const [base, setBase] = useState(() => loadAvailabilityData(null))
-  const [usdArs, setUsdArs] = useState<number | null>(null)
+  // Cotización del dólar compartida por toda la app (también si se vuelve directo al detalle).
+  const { info: rateInfo } = useExchangeRate()
+  const usdArs = rateInfo?.rate ?? null
 
-  const [bar, setBar] = useState<SearchValues>(EMPTY_SEARCH) // lo que muestra la barra
-  const [applied, setApplied] = useState<SearchValues | null>(null) // última búsqueda ejecutada
-  const [filters, setFilters] = useState<ExtraFilters>(NO_FILTERS) // Más filtros aplicados
+  // Estado guardado en la pestaña: al volver (desde el formulario de reserva, Atrás o el menú)
+  // se retoma la misma búsqueda, vista y detalle.
+  const [saved] = useState(loadSearchState)
+  const [bar, setBar] = useState<SearchValues>(saved.bar ?? EMPTY_SEARCH) // lo que muestra la barra
+  const [applied, setApplied] = useState<SearchValues | null>(saved.applied ?? null) // última búsqueda ejecutada
+  const [filters, setFilters] = useState<ExtraFilters>(saved.filters ?? NO_FILTERS) // Más filtros aplicados
   const [showFilters, setShowFilters] = useState(false)
-  const [sort, setSort] = useState<SortKey>('totalAsc')
-  const [unit, setUnit] = useState<Unit>('USD') // moneda en que se muestran los importes
-  const [detailId, setDetailId] = useState<number | null>(null) // departamento en "Ver detalle"
+  const [sort, setSort] = useState<SortKey>(saved.sort ?? 'totalAsc')
+  const [unit, setUnit] = useState<Unit>(saved.unit ?? 'USD') // moneda en que se muestran los importes
+  const [detailId, setDetailId] = useState<number | null>(saved.detailId ?? null) // departamento en "Ver detalle"
   // Vista y período visible del calendario (se conservan al volver del detalle).
-  const [view, setView] = useState<'cards' | 'calendar'>('cards')
-  const [span, setSpan] = useState<CalendarSpan>(14)
-  const [calStart, setCalStart] = useState<string | null>(null)
+  const [view, setView] = useState<'cards' | 'calendar'>(saved.view ?? 'cards')
+  const [span, setSpan] = useState<CalendarSpan>(saved.span ?? 14)
+  const [calStart, setCalStart] = useState<string | null>(saved.calStart ?? null)
+
+  useEffect(() => {
+    saveSearchState({ bar, applied, filters, sort, unit, detailId, view, span, calStart })
+  }, [bar, applied, filters, sort, unit, detailId, view, span, calStart])
+
+  // Volviendo del formulario de reserva al mismo detalle: se recupera la cochera, la seña y
+  // la cotización del dólar con que se armó la cotización.
+  const [handoff] = useState(loadQuoteHandoff)
 
   const data = useMemo(() => ({ ...base, usdArs }), [base, usdArs])
   // Tarjetas: sólo libres toda la estadía. Calendario: también parciales (mismos filtros).
@@ -125,15 +138,21 @@ export default function AvailabilitySearchPage() {
   const nights = applied ? stayNights(applied.checkIn, applied.checkOut).length : 0
   const wantsGarage = filters.amenities.includes('cochera')
   const detail = detailId !== null ? properties.find(p => p.id === detailId) : undefined
+  const detailInitial = handoff && detail && applied
+    && handoff.propertyId === String(detail.id) && handoff.checkIn === applied.checkIn && handoff.checkOut === applied.checkOut
+    && handoff.adults === applied.adults && handoff.minors === applied.minors && handoff.pets === applied.pets
+    ? { garage: handoff.garage, senaPct: handoff.senaPct, usdArs: handoff.usdArs, rateBasis: handoff.rateBasis, quotedAt: handoff.quotedAt }
+    : undefined
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <Navbar title="Buscar disponibilidad - Check and Point" />
+      <Navbar title="Buscar disponibilidad - Check and Home" />
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {applied && detail ? (
           <QuoteDetail
             property={detail}
             request={{ ...applied, garage: false }}
+            initial={detailInitial}
             data={data}
             unit={unit}
             onUnit={setUnit}
@@ -180,7 +199,7 @@ export default function AvailabilitySearchPage() {
             </div>
 
             <div className="mt-3">
-              <ExchangeRatePanel onRate={setUsdArs} />
+              <ExchangeRatePanel />
             </div>
 
             {!applied ? (

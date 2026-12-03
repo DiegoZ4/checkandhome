@@ -1,6 +1,6 @@
-// Configuración para Check and Point - Sistema de Reservas
+// Configuración para Check and Home - Sistema de Reservas
 export const APP_CONFIG = {
-  appName: 'Check and Point',
+  appName: 'Check and Home',
   version: '1.0.0',
 
   // Configuración de canales (Channel Manager)

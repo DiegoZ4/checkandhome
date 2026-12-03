@@ -13,8 +13,8 @@ const money = (v: number) => v.toLocaleString('es-AR', { maximumFractionDigits: 
 /** Importe en la moneda de la reserva: PESOS -> "$", dólar -> "US$". */
 const reservationAmount = (r: Reservation, v: number) => `${r.currency === 'PESOS' ? '$' : 'US$'}${money(v)}`
 
-/** Importe en la moneda de los cargos del alojamiento: ARS -> "$", USD -> "US$". */
-const propertyAmount = (p: Property, v: number) => `${p.chargesCurrency === 'ARS' ? '$' : 'US$'}${money(v)}`
+/** Depósito del alojamiento: se carga siempre en USD. */
+const propertyAmount = (_p: Property, v: number) => `US$${money(v)}`
 
 /** "2026-11-09" -> "09/11/26" */
 const shortDate = (d: string) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(2, 4)}` : '-')
@@ -43,17 +43,21 @@ export function buildReservationSummary(r: Reservation, property?: Property): st
     '',
     `Total ${plural(r.nights, 'noche', 'noches')}`,
     `${plural(r.guests, 'persona', 'personas')}, ${pets}, ${parking}.`,
-    '',
-    `Horario de check-in registrado: ${r.checkInTime ? `${r.checkInTime} hs.` : 'a confirmar.'}`,
-    `Horario de check-out registrado: ${r.checkOutTime ? `${r.checkOutTime} hs.` : 'a confirmar.'}`,
   ]
 
-  // Horarios habituales: los configurados en el alojamiento (si los tiene).
+  // Hora registrada a mano: sólo reservas viejas (el formulario ya no la pide).
+  if (r.checkInTime || r.checkOutTime) {
+    lines.push('')
+    if (r.checkInTime) lines.push(`Horario de check-in registrado: ${r.checkInTime} hs.`)
+    if (r.checkOutTime) lines.push(`Horario de check-out registrado: ${r.checkOutTime} hs.`)
+  }
+
+  // Horarios previstos: los configurados en el alojamiento (si los tiene).
   const usualIn = property?.checkInFrom && property?.checkInTo
     ? `Check-in entre las ${hour(property.checkInFrom)} y las ${hour(property.checkInTo)} hs.` : null
   const usualOut = property?.checkOutFrom && property?.checkOutTo
     ? `Check-out entre las ${hour(property.checkOutFrom)} y las ${hour(property.checkOutTo)} hs.` : null
-  if (usualIn || usualOut) lines.push('', 'Horarios habituales:', usualIn, usualOut)
+  if (usualIn || usualOut) lines.push('', 'Horarios previstos:', usualIn, usualOut)
 
   lines.push(
     '',

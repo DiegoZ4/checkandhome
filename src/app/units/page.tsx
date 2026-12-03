@@ -8,7 +8,7 @@ import { canCurrent } from '@/lib/permissions'
 export default function PropertiesHomePage() {
   return (
     <div className="min-h-screen bg-gray-50">
-      <Navbar title="Propiedades - Check and Point" />
+      <Navbar title="Propiedades - Check and Home" />
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {/* Header */}
         <div className="flex items-center mb-8">

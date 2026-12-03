@@ -101,7 +101,11 @@ export interface Property {
     servicio: string
     limpiezaCategoryId?: string
     servicioCategoryId?: string
+    // Moneda de esos importes de referencia (la de la categoría; sin dato = chargesCurrency).
+    limpiezaCurrency?: string
+    servicioCurrency?: string
     mascotas: string
+    // Cochera y depósitos: siempre en USD.
     cochera: string
     deposito: string
     depositoJoven: string
@@ -153,4 +157,17 @@ export function saveProperties(properties: Property[]) {
 
 export function getZonaList(): readonly string[] {
   return ZONAS
+}
+
+/** "14:00" -> "14", "14:30" -> "14:30" */
+const hourText = (t: string) => (t.endsWith(':00') ? String(Number(t.slice(0, 2))) : t)
+
+/**
+ * Horario previsto de check-in / check-out cargado en la propiedad: "14:30 a 16:30 hs".
+ * Las reservas no piden la hora: muestran ésta.
+ */
+export function scheduleText(from?: string, to?: string): string {
+  if (from && to) return `${hourText(from)} a ${hourText(to)} hs`
+  if (from || to) return `${hourText((from || to)!)} hs`
+  return 'Sin horario cargado en la propiedad'
 }

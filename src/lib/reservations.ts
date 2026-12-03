@@ -112,8 +112,12 @@ export interface Reservation {
 
   // Depósito de garantía reembolsable: aparte, no suma al total.
   garantia?: number
-  // Cotización usada para pasar a pesos los precios base en USD (null si la reserva es en dólares).
+  // Cotización del dólar con que se registró la reserva (precios base USD -> pesos y cargos en
+  // pesos -> USD) y su criterio ("Dólar blue · Venta", "Valor manual"). Se conserva aunque
+  // después cambie la configuración: los importes guardados no se recalculan.
+  // Reservas viejas en dólares: null.
   exchangeRate?: number | null
+  exchangeRateBasis?: string | null
 
   // Pendientes: vencimiento elegido ("2026-12-01T18:00", hora local) o sin vencimiento.
   pendingExpiresAt?: string

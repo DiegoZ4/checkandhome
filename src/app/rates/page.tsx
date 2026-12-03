@@ -16,7 +16,7 @@ export default function RatesHomePage() {
   const canEdit = canCurrent('rates.edit')
   return (
     <div className="min-h-screen bg-gray-50">
-      <Navbar title="Tarifas y Disponibilidad - Check and Point" />
+      <Navbar title="Tarifas y Disponibilidad - Check and Home" />
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <div className="flex items-center mb-8">
           <Home className="h-8 w-8 text-indigo-600 mr-3" />

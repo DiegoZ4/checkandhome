@@ -36,6 +36,19 @@ export function rateBasis(r: Pick<ExchangeRateInfo, 'mode' | 'rule'>): string {
   return r.mode === 'manual' ? 'Valor manual' : `Dólar ${r.mode} · ${RULE_NAMES[r.rule || 'avg']}`
 }
 
+/**
+ * Cotización del dólar de la moneda de una reserva (Valor Reserva V11): Dólar oficial =
+ * promedio de compra y venta; Dólar Blue = venta; de este momento. null para pesos.
+ */
+export function currencyQuote(currency: string, info: ExchangeRateInfo | null): { rate: number; basis: string } | null {
+  const mode = currency === 'USD_OFICIAL' ? 'oficial' : currency === 'USD_BLUE' ? 'blue' : null
+  const pair = mode && info ? info[mode] : null
+  if (!mode || !pair) return null
+  const rule: ExchangeRateRule = mode === 'blue' ? 'sell' : 'avg'
+  const value = rule === 'sell' ? pair.venta : pair.promedio ?? Math.round((pair.compra + pair.venta) * 50) / 100
+  return value > 0 ? { rate: value, basis: `Dólar ${mode} · ${RULE_NAMES[rule]}` } : null
+}
+
 /** Cotización vigente del sistema (ver /api/exchange-rate). */
 export async function fetchExchangeRate(): Promise<ExchangeRateInfo | null> {
   const token = localStorage.getItem(TOKEN_KEY)

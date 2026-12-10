@@ -1,11 +1,13 @@
 import { NextResponse } from 'next/server'
 import type { Permission } from '@/lib/permissions'
 import { requirePermission } from './auth'
-import { BadItemError, Item } from './mapping'
+import { BadItemError, ForbiddenItemError, Item } from './mapping'
 import { Collection } from './repositories'
 
 function handleError(err: unknown) {
-  if (err instanceof BadItemError) return NextResponse.json({ error: err.message }, { status: 400 })
+  if (err instanceof BadItemError) {
+    return NextResponse.json({ error: err.message }, { status: err instanceof ForbiddenItemError ? 403 : 400 })
+  }
   console.error('[api]', err)
   return NextResponse.json({ error: 'Error interno del servidor' }, { status: 500 })
 }
@@ -58,7 +60,7 @@ export function collectionHandlers(collection: Collection, perms: CollectionPerm
       }
 
       try {
-        await collection.apply({ upsert, delete: del })
+        await collection.apply({ upsert, delete: del }, { userType: auth.user.type })
         return NextResponse.json({ ok: true })
       } catch (err) {
         return handleError(err)

@@ -22,6 +22,8 @@ export interface FieldSpec {
 }
 
 export class BadItemError extends Error {}
+/** El usuario no puede hacer ese cambio (la API responde 403). */
+export class ForbiddenItemError extends BadItemError {}
 
 const toStr = (v: unknown) => (v === null || v === undefined ? '' : String(v))
 const toNStr = (v: unknown) => (v === null || v === undefined || v === '' ? null : String(v))

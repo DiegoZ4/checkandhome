@@ -1,7 +1,7 @@
 // Texto de la reserva para copiar al portapapeles y mandarle al huésped (botón
 // "Copiar datos de la reserva" en el detalle). Para cambiar el texto, editar acá.
 
-import { getChannelName, type Reservation } from './reservations'
+import { bookingTotals, getChannelName, type Reservation } from './reservations'
 import type { Property } from './properties'
 
 // Adicionales por check-in/out fuera de horario (texto fijo de la plantilla).
@@ -65,7 +65,7 @@ export function buildReservationSummary(r: Reservation, property?: Property): st
     `Entre las 6 y las 8 hs o entre las 20 y las 23 hs: ${EXTRA_EARLY_LATE}.`,
     `Entre las 23 y las 6 hs: ${EXTRA_NIGHT}.`,
     '',
-    `Total de la reserva: ${reservationAmount(r, r.totalBruto)}`,
+    `Total de la reserva: ${reservationAmount(r, bookingTotals(r).pagar)}`,
     '',
     `Seña: ${r.senaValue > 0 ? reservationAmount(r, r.senaValue) : 'no corresponde'}`,
     '',

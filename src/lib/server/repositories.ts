@@ -1,19 +1,26 @@
 import crypto from 'node:crypto'
 import { prisma } from '@/lib/prisma'
-import { BadItemError, FieldSpec, fromRow, Item, toBigId, toRow } from './mapping'
+import { BadItemError, FieldSpec, ForbiddenItemError, fromRow, Item, toBigId, toRow } from './mapping'
 import { deletePhotosOf, linkPhotos, normalizePhotoList } from './photos'
 import { deleteVideosOf, linkVideo } from './videos'
 import { minNightsIssue, minNightsRule, nightsBetween, plansOf } from '@/lib/ratePlans'
 import type { RatePlan } from '@/lib/rates'
+import { canEnterManualAmount, canWaiveSena, isAdminType } from '@/lib/permissions'
+import { missingDocuments, missingDocumentsText } from '@/lib/reservations'
 
 /**
  * Repositorios por entidad. Todos exponen la misma interfaz:
  *  - list():   todos los registros, con la forma que usa la UI
  *  - apply():  upsert de algunos registros + borrado por id, en una transacción
  */
+/** Quién guarda (para las reglas que dependen del tipo de usuario). */
+export interface ApplyContext {
+  userType: string | null
+}
+
 export interface Collection {
   list(): Promise<Item[]>
-  apply(ops: { upsert?: Item[]; delete?: string[] }): Promise<void>
+  apply(ops: { upsert?: Item[]; delete?: string[] }, ctx?: ApplyContext): Promise<void>
 }
 
 // Delegados de Prisma tratados de forma genérica (cada repositorio define sus campos).
@@ -107,8 +114,10 @@ const shortDate = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0
  * ocupan noches, igual que en el buscador de disponibilidad). El día de check-out queda
  * libre. Si la reserva ya existía y no cambió estado / propiedad / cochera / fechas, no
  * se vuelve a verificar (para poder editar otros datos de reservas viejas).
+ * ignoreIds: reservas que se cancelan o se borran en el mismo guardado (pendientes
+ * superpuestas al confirmar, o la original de un Cambio de Depto): no cuentan como ocupadas.
  */
-async function checkAvailability(item: Item) {
+async function checkAvailability(item: Item, ignoreIds: bigint[] = []) {
   if (item.status === 'CANCELADA') return
   const id = toBigId(item.id)
   const propertyId = String(item.propertyId ?? '')
@@ -120,7 +129,7 @@ async function checkAvailability(item: Item) {
   const prev = await prisma.reservation.findUnique({ where: { id } })
   // Al confirmar una pendiente se vuelve a verificar: otra pudo confirmarse en esas noches.
   const sameDates = !!prev && prev.status === item.status && prev.checkInDate === checkIn && prev.checkOutDate === checkOut
-  const overlapping = { id: { not: id }, status: 'CONFIRMADA', checkInDate: { lt: checkOut }, checkOutDate: { gt: checkIn } }
+  const overlapping = { id: { notIn: [id, ...ignoreIds] }, status: 'CONFIRMADA', checkInDate: { lt: checkOut }, checkOutDate: { gt: checkIn } }
   const who = (r: { firstName: string; lastName: string; checkInDate: string; checkOutDate: string }) =>
     `del ${shortDate(r.checkInDate)} al ${shortDate(r.checkOutDate)} (${`${r.firstName} ${r.lastName}`.trim() || 'sin nombre'})`
 
@@ -143,7 +152,8 @@ async function checkAvailability(item: Item) {
   // Sólo para estadías nuevas o con otra propiedad / fechas: una reserva ya guardada no se
   // bloquea por un plan que se aplicó después.
   const sameStay = !!prev && prev.propertyId === propertyId && prev.checkInDate === checkIn && prev.checkOutDate === checkOut
-  if (!sameStay) {
+  // Cambio de Depto: la reubicación no se bloquea por el mínimo de noches.
+  if (!sameStay && item.channel !== 'CAMBIO_DEPTO') {
     const nights = nightsBetween(checkIn, checkOut)
     const entries = await prisma.rateEntry.findMany({ where: { propertyId, date: { gte: checkIn, lt: checkOut } } })
     const idsOf = (v: unknown) => (Array.isArray(v) ? v.map(String) : [])
@@ -160,10 +170,99 @@ async function checkAvailability(item: Item) {
   }
 }
 
+const r2 = (v: number) => Math.round(v * 100) / 100
+
+/**
+ * Importe manual (Valor Reserva): sólo un Admin puede ingresarlo, cambiarlo o quitarlo, aunque
+ * se arme la solicitud a mano. Reservas puede editar otros datos de una reserva con importe
+ * manual mientras lo deje igual. El Total BRUTO tiene que ser el importe ingresado.
+ */
+async function checkManualAmount(item: Item, ctx?: ApplyContext) {
+  const manual = item.importeModo === 'MANUAL'
+  if (manual) {
+    if (item.channel !== 'DIRECTA' && item.channel !== 'CAMBIO_DEPTO') {
+      throw new BadItemError('El importe manual sólo se usa en Directa y Cambio de Depto. No se guardaron los cambios.')
+    }
+    const total = Number(item.importeTotal)
+    if (!(total > 0)) throw new BadItemError('Falta el importe bruto total manual. No se guardaron los cambios.')
+    if (Math.abs(r2(Number(item.totalBruto)) - r2(total)) > 0.005) {
+      throw new BadItemError('El Total BRUTO no coincide con el importe manual. No se guardaron los cambios.')
+    }
+  }
+  if (canEnterManualAmount(ctx?.userType)) return
+  const prev = await prisma.reservation.findUnique({ where: { id: toBigId(item.id) }, select: { extra: true } })
+  const prevExtra = (prev?.extra || {}) as Item
+  const prevManual = prevExtra.importeModo === 'MANUAL'
+  if (!manual && !prevManual) return
+  if (!manual || !prevManual || r2(Number(item.importeTotal)) !== r2(Number(prevExtra.importeTotal))) {
+    throw new ForbiddenItemError('Sólo un Admin puede ingresar o cambiar el importe manual de una reserva. No se guardaron los cambios.')
+  }
+}
+
+/** Importes de la reserva: ninguno negativo (valor noches incluido) y descuento entre 0 y 100 %. */
+function checkAmounts(item: Item) {
+  const fields: [string, string][] = [
+    ['valorNoches', 'El valor noches'], ['importeTotal', 'El importe'], ['mascotasValue', 'El valor de mascotas'],
+    ['totalBruto', 'El Total BRUTO'], ['totalNeto', 'El Total NETO'], ['totalPagar', 'El total a pagar'],
+    ['senaValue', 'La seña'], ['senaRecibida', 'La seña recibida'], ['garantia', 'La garantía'],
+  ]
+  for (const [key, label] of fields) {
+    const v = item[key]
+    if (v != null && v !== '' && Number(v) < 0) throw new BadItemError(`${label} no puede ser negativo. No se guardaron los cambios.`)
+  }
+  // Lo recibido no puede superar el total a pagar (reservas con totales V11).
+  if (item.totalPagar != null && item.totalPagar !== '' && Number(item.senaRecibida ?? 0) > Number(item.totalPagar) + 0.005) {
+    throw new BadItemError('La seña recibida supera el total a pagar. No se guardaron los cambios.')
+  }
+  const descuento = Number(item.descuento ?? 0)
+  if (descuento < 0 || descuento > 100) throw new BadItemError('El descuento tiene que estar entre 0 y 100%. No se guardaron los cambios.')
+}
+
+/**
+ * Sin seña: Airbnb lo permite sin autorización; en los demás canales sólo un Admin puede
+ * marcarlo. Reservas puede editar otros datos de una reserva ya autorizada (mismo canal).
+ */
+async function checkSenaException(item: Item, ctx?: ApplyContext) {
+  if (!item.senaException || canWaiveSena(ctx?.userType, String(item.channel ?? ''))) return
+  const prev = await prisma.reservation.findUnique({ where: { id: toBigId(item.id) }, select: { senaException: true, channel: true } })
+  if (prev?.senaException && prev.channel === item.channel) return
+  throw new ForbiddenItemError('Sólo un Admin puede autorizar una reserva sin seña (en Airbnb no hace falta). No se guardaron los cambios.')
+}
+
+/**
+ * Documentación: CONFIRMADA sólo con el DNI del titular (o «No pedir DNI» autorizado por un
+ * Admin) y el comprobante de pago. Las reservas que ya estaban confirmadas siguen editándose
+ * mientras no se les quite un archivo que tenían.
+ */
+async function checkDocuments(item: Item, ctx?: ApplyContext) {
+  const prev = await prisma.reservation.findUnique({
+    where: { id: toBigId(item.id) },
+    select: { status: true, hasAttachment: true, hasPaymentProof: true, dniException: true },
+  })
+  if (item.dniException && !prev?.dniException && !isAdminType(ctx?.userType)) {
+    throw new ForbiddenItemError('Sólo un Admin puede autorizar una reserva sin DNI. No se guardaron los cambios.')
+  }
+  if (item.status !== 'CONFIRMADA') return
+  const missing = missingDocuments(item)
+  if (!missing.length) return
+  if (prev?.status === 'CONFIRMADA') {
+    const before = missingDocuments(prev)
+    if (missing.every((d) => before.includes(d))) return
+  }
+  throw new BadItemError(`No se puede confirmar la reserva: falta ${missingDocumentsText(missing)}. No se guardaron los cambios.`)
+}
+
 export const reservations: Collection = {
   list: () => reservationRows.list(),
-  async apply({ upsert = [], delete: del = [] }) {
-    for (const item of upsert) await checkAvailability(item)
+  async apply({ upsert = [], delete: del = [] }, ctx) {
+    for (const item of upsert) {
+      checkAmounts(item)
+      await checkManualAmount(item, ctx)
+      await checkSenaException(item, ctx)
+      await checkDocuments(item, ctx)
+    }
+    const freed = [...upsert.filter((i) => i.status === 'CANCELADA').map((i) => toBigId(i.id)), ...del.map(toBigId)]
+    for (const item of upsert) await checkAvailability(item, freed)
     await reservationRows.apply({ upsert, delete: del })
     for (const item of upsert) await linkVideo(String(item.id), item.videoUrl)
     await deleteVideosOf(del)

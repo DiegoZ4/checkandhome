@@ -1,19 +1,23 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { Calendar, Plus, Search, Eye, Edit, Trash2, SlidersHorizontal, Users, Minus, Check, X } from 'lucide-react'
+import { Calendar, Plus, Search, Eye, Edit, Trash2, SlidersHorizontal, Users, Minus, Check, X, Download } from 'lucide-react'
 import Link from 'next/link'
 import Navbar from '@/components/Navbar'
+import ReservationsCsvModal from '@/components/ReservationsCsvModal'
 import {
   loadReservations,
   saveReservations,
   Reservation,
-  getStatusName,
+  statusLabel,
   getStatusColor,
   getChannelName,
   getConditionName,
   getCurrencyName,
   pendingExpiryLabel,
+  currencyRateOf,
+  formatRate,
+  bookingTotals,
 } from '@/lib/reservations'
 import { loadProperties, Property, ZONAS, PROPERTY_TYPES, AMENITIES } from '@/lib/properties'
 import { canCurrent } from '@/lib/permissions'
@@ -35,6 +39,8 @@ export default function BookingsPage() {
 
   // Buscador avanzado
   const [showAdvanced, setShowAdvanced] = useState(false)
+  // Descargar CSV (con filtros por fecha de check-in / check-out).
+  const [showCsv, setShowCsv] = useState(false)
   const [showPax, setShowPax] = useState(false)
   const [fProperty, setFProperty] = useState('')
   const [fCheckIn, setFCheckIn] = useState('')
@@ -228,16 +234,33 @@ export default function BookingsPage() {
             <Calendar className="h-8 w-8 text-indigo-600 mr-3" />
             <h1 className="text-3xl font-bold text-gray-900">Reservas</h1>
           </div>
-          {canEdit && <div className="mt-4 sm:mt-0">
-            <Link
+          <div className="mt-4 flex flex-wrap gap-2 sm:mt-0">
+            <button
+              type="button"
+              onClick={() => setShowCsv(true)}
+              disabled={!reservations.length}
+              className="inline-flex items-center px-4 py-2 border border-gray-300 shadow-sm text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
+            >
+              <Download className="h-4 w-4 mr-2" />
+              Descargar CSV
+            </button>
+            {canEdit && <Link
               href="/bookings/new"
               className="inline-flex items-center px-4 py-2 border border-transparent shadow-sm text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700"
             >
               <Plus className="h-4 w-4 mr-2" />
               Agregar Reserva
-            </Link>
-          </div>}
+            </Link>}
+          </div>
         </div>
+
+        {showCsv && (
+          <ReservationsCsvModal
+            reservations={reservations}
+            cocheraName={id => properties.find(p => String(p.id) === String(id))?.name || ''}
+            onClose={() => setShowCsv(false)}
+          />
+        )}
 
         {/* Buscador */}
         <div className="mb-6">
@@ -390,7 +413,7 @@ export default function BookingsPage() {
                 <thead className="bg-gray-100">
                   <tr>
                     <th className="sticky left-0 z-10 bg-gray-100 px-3 py-3 text-left text-xs font-medium text-gray-600 uppercase tracking-wider whitespace-nowrap">Acciones</th>
-                    {['ID', 'Estado', 'Propiedad', 'Check-in', 'Check-out', 'Pax', 'Nombre', 'Apellido', 'Teléfono', 'DNI', 'Archivo', 'Moneda', 'Canal', 'Noches', 'Valor noches', 'Mascotas', 'Cochera', 'Cargos', 'Descuentos', 'Total'].map((h) => (
+                    {['ID', 'Estado', 'Propiedad', 'Check-in', 'Check-out', 'Pax', 'Nombre', 'Apellido', 'Teléfono', 'DNI', 'Archivo', 'Moneda', 'Cotización', 'Canal', 'Noches', 'Valor noches', 'Mascotas', 'Cochera', 'Cargos', 'Descuentos', 'Total'].map((h) => (
                       <th key={h} className="px-3 py-3 text-left text-xs font-medium text-gray-600 uppercase tracking-wider whitespace-nowrap">{h}</th>
                     ))}
                   </tr>
@@ -407,7 +430,7 @@ export default function BookingsPage() {
                       </td>
                       <td className="px-3 py-3 text-gray-500">{r.id}</td>
                       <td className="px-3 py-3">
-                        <span className={`px-2 py-1 text-xs font-medium rounded-full ${getStatusColor(r.status)}`}>{getStatusName(r.status)}</span>
+                        <span className={`px-2 py-1 text-xs font-medium rounded-full ${getStatusColor(r.status)}`}>{statusLabel(r)}</span>
                         {pendingExpiryLabel(r) && (
                           <span className={`mt-1 block whitespace-nowrap text-xs ${pendingExpiryLabel(r) === 'vencida' ? 'text-red-600' : 'text-gray-500'}`}>
                             {pendingExpiryLabel(r)}
@@ -426,6 +449,9 @@ export default function BookingsPage() {
                         <span className={`text-xs font-medium ${r.hasAttachment ? 'text-green-600' : 'text-red-600'}`}>{r.hasAttachment ? 'Sí' : 'No'}</span>
                       </td>
                       <td className="px-3 py-3 text-gray-700">{getCurrencyName(r.currency)}</td>
+                      <td className="px-3 py-3 text-gray-700" title={currencyRateOf(r)?.basis || undefined}>
+                        {currencyRateOf(r) ? `$${formatRate(currencyRateOf(r)!.rate)}` : '-'}
+                      </td>
                       <td className="px-3 py-3 text-gray-700">
                         {getChannelName(r.channel)}
                         {r.condition && ` (${getConditionName(r.condition)})`}
@@ -436,7 +462,7 @@ export default function BookingsPage() {
                       <td className="px-3 py-3 text-gray-700">{r.cocheraEnabled ? `${currencySymbol(r.currency)}${money(r.cocheraValue)}` : '-'}</td>
                       <td className="px-3 py-3 text-gray-700">{currencySymbol(r.currency)}{money(r.cargos)}</td>
                       <td className="px-3 py-3 text-gray-700">{r.descuento ? `${r.descuento}%` : '-'}</td>
-                      <td className="px-3 py-3 font-medium text-gray-900">{currencySymbol(r.currency)}{money(r.totalBruto)}</td>
+                      <td className="px-3 py-3 font-medium text-gray-900">{currencySymbol(r.currency)}{money(bookingTotals(r).pagar)}</td>
                     </tr>
                   ))}
                 </tbody>

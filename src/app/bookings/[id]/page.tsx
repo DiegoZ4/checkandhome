@@ -6,9 +6,13 @@ import Link from 'next/link'
 import { useParams } from 'next/navigation'
 import Navbar from '@/components/Navbar'
 import {
+  currencyRateOf,
+  formatRate,
+  bookingTotals,
+  importeModoText,
   loadReservations,
   Reservation,
-  getStatusName,
+  statusLabel,
   getStatusColor,
   getChannelName,
   getConditionName,
@@ -106,7 +110,7 @@ export default function ReservationDetailPage() {
                 <p className="mt-1 text-sm text-gray-500">
                   {r.firstName} {r.lastName} ·{' '}
                   <span className={`px-2 py-1 text-xs font-medium rounded-full ${getStatusColor(r.status)}`}>
-                    {getStatusName(r.status)}{pendingExpiryLabel(r) && ` · ${pendingExpiryLabel(r)}`}
+                    {statusLabel(r)}{pendingExpiryLabel(r) && ` · ${pendingExpiryLabel(r)}`}
                   </span>
                 </p>
               </div>
@@ -181,27 +185,64 @@ export default function ReservationDetailPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6">
               <Field label="Moneda" value={getCurrencyName(r.currency)} />
               <Field
+                label="Cotización (al hacer la reserva)"
+                value={currencyRateOf(r)
+                  ? `USD 1 = ARS ${formatRate(currencyRateOf(r)!.rate)}${currencyRateOf(r)!.basis ? ` · ${currencyRateOf(r)!.basis}` : ''}`
+                  : '—'}
+              />
+              <Field
                 label="Canal"
                 value={r.condition ? `${getChannelName(r.channel)} (${getConditionName(r.condition)})` : getChannelName(r.channel)}
               />
+              {(r.relocatedFrom || r.relocatedTo) && (
+                <Field
+                  label="Cambio de Depto"
+                  value={r.relocatedFrom
+                    ? <>Viene de la reserva <Link href={`/bookings/${r.relocatedFrom}`} className="text-indigo-600 underline">#{r.relocatedFrom}</Link></>
+                    : <>Reubicada a la reserva <Link href={`/bookings/${r.relocatedTo}`} className="text-indigo-600 underline">#{r.relocatedTo}</Link></>}
+                />
+              )}
               <Field label="Noches" value={r.nights} />
+              <Field
+                label="Importe"
+                value={`${importeModoText(r)}${r.importeTotal != null ? ` · ${amount(r.importeTotal)} (bruto, sin garantía)` : ''}`}
+              />
               <Field label="Valor noches" value={amount(r.valorNoches)} />
               <Field label="Mascotas" value={r.mascotasEnabled ? `${r.mascotasQty} - ${amount(r.mascotasValue)}` : 'No'} />
-              <Field label="Cochera" value={r.cocheraEnabled ? amount(r.cocheraValue) : 'No'} />
-              <Field label="Descuento" value={r.descuento ? `${r.descuento}%` : '-'} />
-              <Field label="Cargos (limpieza + servicio)" value={amount(r.cargos)} />
-              <Field label="Total NETO" value={amount(r.totalNeto)} />
-              <Field label="Total BRUTO" value={amount(r.totalBruto)} />
+              {r.limpiezaValue != null && r.servicioValue != null ? (
+                <>
+                  <Field label="Limpieza" value={amount(r.limpiezaValue)} />
+                  <Field label="Servicio check-in/out" value={amount(r.servicioValue)} />
+                </>
+              ) : (
+                <Field label="Cargos (limpieza + servicio)" value={amount(r.cargos)} />
+              )}
+              <Field label="Total BRUTO (antes del descuento)" value={amount(bookingTotals(r).bruto)} />
+              <Field
+                label="Descuento sobre noches"
+                value={r.descuento ? `${r.descuento}% (− ${amount(bookingTotals(r).descuento)})` : '-'}
+              />
+              <Field label="Total NETO (con descuento)" value={amount(bookingTotals(r).neto)} />
+              {bookingTotals(r).pagar - bookingTotals(r).neto > 0.005 && (
+                <Field label="Extra mascotas (Booking)" value={amount(Math.round((bookingTotals(r).pagar - bookingTotals(r).neto) * 100) / 100)} />
+              )}
+              <Field label="Total a pagar" value={amount(bookingTotals(r).pagar)} />
+              <Field
+                label="Cochera"
+                value={r.cocheraEnabled ? `${amount(r.cocheraValue)}${r.totalPagar != null ? ' (aparte, no suma al total)' : ''}` : 'No'}
+              />
               <Field
                 label="Seña"
-                value={r.senaException ? 'Sin seña (excepción autorizada por admin)' : `${r.senaPct}% (${amount(r.senaValue)})`}
+                value={r.senaException
+                  ? r.channel === 'AIRBNB' ? 'Sin seña (Airbnb)' : 'Sin seña (excepción autorizada por admin)'
+                  : `${r.senaPct}% (${amount(r.senaValue)})`}
               />
               <Field label="Seña recibida" value={amount(receivedOf(r))} />
               <Field label="Restante" value={amount(r.restante)} />
               {!!r.garantia && <Field label="Garantía reembolsable (aparte)" value={amount(r.garantia)} />}
-              {!!r.exchangeRate && (
+              {!!r.exchangeRate && r.exchangeRate !== currencyRateOf(r)?.rate && (
                 <Field
-                  label="Tipo de cambio (al registrarla)"
+                  label="Tipo de cambio de la conversión"
                   value={`USD 1 = ARS ${r.exchangeRate.toLocaleString('es-AR', { maximumFractionDigits: 2 })}${r.exchangeRateBasis ? ` · ${r.exchangeRateBasis}` : ''}`}
                 />
               )}

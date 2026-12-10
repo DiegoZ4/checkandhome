@@ -82,6 +82,27 @@ export function permissionForPath(pathname: string): Permission | null {
   return rule ? rule.perm : null
 }
 
+/**
+ * Valor Reserva: sólo Admin puede ingresar a mano el importe bruto total (canales Directa y
+ * Cambio de Depto). Se valida también en el servidor al guardar.
+ */
+export function canEnterManualAmount(userType: string | null | undefined): boolean {
+  return isAdminType(userType)
+}
+
+/** Tipo de usuario Admin (autoriza excepciones de las reservas). */
+export function isAdminType(userType: string | null | undefined): boolean {
+  return userType === 'admin'
+}
+
+/**
+ * Reserva sin seña: en Airbnb la puede marcar cualquiera que cargue reservas (Reservas
+ * incluido); en los demás canales requiere autorización de un Admin. También en el servidor.
+ */
+export function canWaiveSena(userType: string | null | undefined, channel: string): boolean {
+  return channel === 'AIRBNB' || isAdminType(userType)
+}
+
 // ---------- Cliente ----------
 
 /** Tipo de usuario de la sesión actual del navegador. */

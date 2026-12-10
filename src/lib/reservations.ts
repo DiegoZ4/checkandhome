@@ -13,6 +13,43 @@ export const RESERVATION_STATUSES = [
   { id: 'CANCELADA', name: 'Cancelada' },
 ] as const
 
+/**
+ * Estados que se eligen en la reserva (Valor Reserva V11). Las dos pendientes se guardan como
+ * status PENDIENTE (no ocupan noches, vencen, etc.) + `pendienteDe` (SENA / DNI).
+ */
+export type PendienteDe = 'SENA' | 'DNI'
+export const BOOKING_STATUS_OPTIONS = [
+  { id: 'CONFIRMADA', name: 'Confirmada' },
+  { id: 'PENDIENTE_SENA', name: 'Pendiente de seña' },
+  { id: 'PENDIENTE_DNI', name: 'Pendiente de DNI' },
+  { id: 'CANCELADA', name: 'Cancelada' },
+] as const
+
+/** Nombre del estado de una reserva (las pendientes viejas, sin motivo: «Pendiente»). */
+export function statusLabel(r: { status: string; pendienteDe?: PendienteDe | null }): string {
+  if (r.status === 'PENDIENTE' && r.pendienteDe === 'SENA') return 'Pendiente de seña'
+  if (r.status === 'PENDIENTE' && r.pendienteDe === 'DNI') return 'Pendiente de DNI'
+  return getStatusName(r.status)
+}
+
+/**
+ * Documentación para CONFIRMAR (la de la misma reserva: DNI del titular en Información del
+ * huésped y comprobante de pago). El DNI no se pide si un Admin lo autorizó («No pedir DNI»).
+ * Pendiente de definir si en Airbnb sin seña el comprobante de Airbnb reemplaza al de pago:
+ * hasta entonces se piden los dos. También lo usa el servidor.
+ */
+export type RequiredDoc = 'DNI' | 'COMPROBANTE'
+export function missingDocuments(r: { hasAttachment?: unknown; dniException?: unknown; hasPaymentProof?: unknown }): RequiredDoc[] {
+  const missing: RequiredDoc[] = []
+  if (!r.hasAttachment && !r.dniException) missing.push('DNI')
+  if (!r.hasPaymentProof) missing.push('COMPROBANTE')
+  return missing
+}
+const DOC_TEXT: Record<RequiredDoc, string> = { DNI: 'el DNI del titular', COMPROBANTE: 'el comprobante de pago' }
+export function missingDocumentsText(missing: RequiredDoc[]): string {
+  return missing.map(d => DOC_TEXT[d]).join(' y ')
+}
+
 // Tipo de moneda
 export const CURRENCIES = [
   { id: 'PESOS', name: 'Pesos' },
@@ -25,7 +62,43 @@ export const CHANNELS = [
   { id: 'DIRECTA', name: 'Directa' },
   { id: 'BOOKING', name: 'Booking' },
   { id: 'AIRBNB', name: 'Airbnb' },
+  // Reubicación de un huésped a otro departamento: se vincula a la reserva original, que se
+  // cancela al guardar (ver relocatedFrom / relocatedTo). Calcula como Directa.
+  { id: 'CAMBIO_DEPTO', name: 'Cambio de Depto' },
 ] as const
+
+/**
+ * Cómo sale el importe de la reserva (Valor Reserva V11):
+ * - AUTO: valor noches automático según el calendario (Directa y Cambio de Depto).
+ * - MANUAL: importe bruto total ingresado por un Admin (Directa y Cambio de Depto).
+ * - PLATAFORMA: importe informado por Booking / Airbnb (Reservas y Admin).
+ * En MANUAL y PLATAFORMA el valor noches = importe − limpieza − servicio − mascotas incluidas.
+ */
+export type ImporteModo = 'AUTO' | 'MANUAL' | 'PLATAFORMA'
+export const MANUAL_AMOUNT_CHANNELS = ['DIRECTA', 'CAMBIO_DEPTO']
+export const PLATFORM_CHANNELS = ['BOOKING', 'AIRBNB']
+
+/** Modo del importe de una reserva (las anteriores a esta opción: según el canal). */
+export function importeModoOf(r: Pick<Reservation, 'importeModo' | 'channel'>): ImporteModo {
+  return r.importeModo || (PLATFORM_CHANNELS.includes(r.channel) ? 'PLATAFORMA' : 'AUTO')
+}
+
+/**
+ * Mascotas: en Booking se cobran aparte (se suman al total a pagar, fuera del importe de la
+ * plataforma); en Airbnb ya vienen incluidas y en Directa se incluyen en el cálculo.
+ */
+export function petsIncludedIn(channel: string): boolean {
+  return channel !== 'BOOKING'
+}
+
+/** Texto del modo del importe (detalle, CSV). */
+export function importeModoText(r: Pick<Reservation, 'importeModo' | 'channel'>): string {
+  const modo = importeModoOf(r)
+  return modo === 'MANUAL' ? 'Manual (Admin)' : modo === 'PLATAFORMA' ? `Informado por ${getChannelName(r.channel)}` : 'Automático (calendario)'
+}
+
+/** Moneda de Airbnb: siempre Dólar Blue (venta); el selector se bloquea. */
+export const AIRBNB_CURRENCY = 'USD_BLUE'
 
 // Condición de la reserva — solo aplica cuando el canal es Booking
 export const BOOKING_CONDITIONS = [
@@ -99,9 +172,17 @@ export interface Reservation {
 
   descuento: number // porcentaje
 
+  // Desde Valor Reserva V11: Total BRUTO = noches + limpieza + servicio + mascotas (antes del
+  // descuento); Total NETO = BRUTO − descuento sobre las noches; totalPagar = lo que paga el
+  // huésped (la cochera va aparte, no suma). Reservas anteriores (sin totalPagar): su
+  // totalBruto era el total a pagar (incluía la cochera) y totalNeto no contaba los cargos.
+  // Usar bookingTotals(r) para mostrarlos.
   totalNeto: number
   cargos: number // limpieza + servicio (tomados de la propiedad)
+  limpiezaValue?: number | null
+  servicioValue?: number | null
   totalBruto: number
+  totalPagar?: number
 
   senaPct: number
   senaValue: number // seña pedida al huésped (se puede editar a mano)
@@ -118,6 +199,23 @@ export interface Reservation {
   // Reservas viejas en dólares: null.
   exchangeRate?: number | null
   exchangeRateBasis?: string | null
+  // «Cotización» de la moneda elegida, registrada el día que se hizo la reserva: en pesos, la
+  // usada para pasar los importes; en Dólar oficial / Dólar blue, ese dólar del día con el
+  // criterio configurado. Se conserva al editar mientras no cambie la moneda.
+  currencyRate?: number | null
+  currencyRateBasis?: string | null
+
+  // Cambio de Depto: reserva original de la que viene el huésped (se cancela al guardar) y,
+  // en la original, la reserva a la que se lo reubicó.
+  relocatedFrom?: number | null
+  relocatedTo?: number | null
+
+  // Pendiente de seña / de DNI (sólo con status PENDIENTE; las viejas no lo tienen).
+  pendienteDe?: PendienteDe | null
+
+  // Modo del importe (ver ImporteModo) e importe bruto ingresado (MANUAL / PLATAFORMA).
+  importeModo?: ImporteModo | null
+  importeTotal?: number | null
 
   // Pendientes: vencimiento elegido ("2026-12-01T18:00", hora local) o sin vencimiento.
   pendingExpiresAt?: string
@@ -125,6 +223,24 @@ export interface Reservation {
 
   createdAt: string
 }
+
+/**
+ * Cotización registrada de la moneda de la reserva. Las reservas anteriores a este campo usan
+ * la de la conversión cuando corresponde a su moneda (pesos, o el mismo dólar).
+ */
+export function currencyRateOf(
+  r: Pick<Reservation, 'currency' | 'currencyRate' | 'currencyRateBasis' | 'exchangeRate' | 'exchangeRateBasis'>,
+): { rate: number; basis: string | null } | null {
+  if (r.currencyRate) return { rate: r.currencyRate, basis: r.currencyRateBasis ?? null }
+  if (!r.exchangeRate) return null
+  const b = r.exchangeRateBasis || ''
+  const matches = r.currency === 'PESOS' ||
+    (r.currency === 'USD_OFICIAL' && b.startsWith('Dólar oficial')) ||
+    (r.currency === 'USD_BLUE' && b.startsWith('Dólar blue'))
+  return matches ? { rate: r.exchangeRate, basis: b || null } : null
+}
+
+export const formatRate = (v: number) => v.toLocaleString('es-AR', { maximumFractionDigits: 2 })
 
 // Cantidad de noches entre check-in y check-out.
 export function calcNights(checkIn: string, checkOut: string): number {
@@ -143,8 +259,25 @@ export function roundUp(value: number, base: number): number {
 }
 
 /** Dinero recibido de la reserva. Las viejas no lo guardaban: se deduce de su restante. */
-export function receivedOf(r: Pick<Reservation, 'senaRecibida' | 'totalBruto' | 'restante'>): number {
-  return r.senaRecibida ?? Math.max(0, (r.totalBruto || 0) - (r.restante || 0))
+export function receivedOf(r: Pick<Reservation, 'senaRecibida' | 'totalBruto' | 'totalPagar' | 'restante'>): number {
+  return r.senaRecibida ?? Math.max(0, (r.totalPagar ?? r.totalBruto ?? 0) - (r.restante || 0))
+}
+
+/**
+ * Totales de una reserva con las definiciones de Valor Reserva V11: BRUTO (antes del
+ * descuento), descuento sobre las noches, NETO (después del descuento) y total a pagar.
+ * Las reservas anteriores se adaptan: su total a pagar es el totalBruto guardado.
+ */
+export function bookingTotals(
+  r: Pick<Reservation, 'totalBruto' | 'totalNeto' | 'totalPagar' | 'valorNoches' | 'descuento'>,
+): { bruto: number; descuento: number; neto: number; pagar: number } {
+  const r2 = (v: number) => Math.round(v * 100) / 100
+  if (r.totalPagar != null) {
+    return { bruto: r.totalBruto, descuento: r2(r.totalBruto - r.totalNeto), neto: r.totalNeto, pagar: r.totalPagar }
+  }
+  const descuento = r2(((r.valorNoches || 0) * (r.descuento || 0)) / 100)
+  const pagar = r.totalBruto || 0
+  return { bruto: r2(pagar + descuento), descuento, neto: pagar, pagar }
 }
 
 /** Pendiente cuyo vencimiento ya pasó (no se informa como pendiente activa). */
@@ -181,6 +314,8 @@ export interface UsdLines {
 export interface BookingAmounts {
   valorNoches: number
   cargos: number // limpieza + servicio
+  limpiezaValue?: number // por separado (las reservas viejas sólo tienen cargos)
+  servicioValue?: number
   mascotasValue: number
   cocheraValue: number
   garantia: number
@@ -197,11 +332,13 @@ export function toBookingAmounts(l: UsdLines, currency: string, usdArs: number |
     ? (usdArs ? (v: number) => Math.round(v * usdArs) : null)
     : (v: number) => Math.round(v * 100) / 100
   if (!conv) return null
-  const cargos = conv(l.cleaning + l.service)
+  const limpiezaValue = conv(l.cleaning)
+  const servicioValue = conv(l.service)
+  const cargos = Math.round((limpiezaValue + servicioValue) * 100) / 100
   const mascotasValue = conv(l.pets)
   const cocheraValue = conv(l.garage)
   const valorNoches = Math.round((conv(l.total) - cargos - mascotasValue - cocheraValue) * 100) / 100
-  return { valorNoches, cargos, mascotasValue, cocheraValue, garantia: conv(l.deposit) }
+  return { valorNoches, cargos, limpiezaValue, servicioValue, mascotasValue, cocheraValue, garantia: conv(l.deposit) }
 }
 
 // Base de redondeo de la seña según la moneda: pesos a los $1.000, dólares a los US$10.

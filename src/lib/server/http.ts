@@ -4,7 +4,7 @@ import { requirePermission } from './auth'
 import { BadItemError, ForbiddenItemError, Item } from './mapping'
 import { Collection } from './repositories'
 
-function handleError(err: unknown) {
+export function handleError(err: unknown) {
   if (err instanceof BadItemError) {
     return NextResponse.json({ error: err.message }, { status: err instanceof ForbiddenItemError ? 403 : 400 })
   }

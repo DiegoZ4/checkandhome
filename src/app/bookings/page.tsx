@@ -1,10 +1,13 @@
 'use client'
 
-import { useState, useEffect } from 'react'
-import { Calendar, Plus, Search, Eye, Edit, Trash2, SlidersHorizontal, Users, Minus, Check, X, Download } from 'lucide-react'
+import { useState, useEffect, useRef } from 'react'
+import { Calendar, Plus, Search, Eye, Edit, Trash2, SlidersHorizontal, Users, Minus, Check, X, Download, Upload, ChevronDown } from 'lucide-react'
 import Link from 'next/link'
 import Navbar from '@/components/Navbar'
 import ReservationsCsvModal from '@/components/ReservationsCsvModal'
+import ReservationImportModal from '@/components/ReservationImportModal'
+import { reservationImportTemplateCsv } from '@/lib/reservationImport'
+import { downloadCsv } from '@/lib/reservationsCsv'
 import {
   loadReservations,
   saveReservations,
@@ -20,7 +23,7 @@ import {
   bookingTotals,
 } from '@/lib/reservations'
 import { loadProperties, Property, ZONAS, PROPERTY_TYPES, AMENITIES } from '@/lib/properties'
-import { canCurrent } from '@/lib/permissions'
+import { canCurrent, currentUserType, isAdminType } from '@/lib/permissions'
 import { formatDay } from '@/lib/rates'
 
 const BEDROOM_BUCKETS = ['1', '2', '3', '4', '+ de 5'] as const
@@ -41,6 +44,20 @@ export default function BookingsPage() {
   const [showAdvanced, setShowAdvanced] = useState(false)
   // Descargar CSV (con filtros por fecha de check-in / check-out).
   const [showCsv, setShowCsv] = useState(false)
+  // Importar reservas desde Excel / CSV (sólo Admin).
+  const [isAdmin, setIsAdmin] = useState(false)
+  const [importMenu, setImportMenu] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
+  const [importNotice, setImportNotice] = useState('')
+  const importMenuRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!importMenu) return
+    const close = (e: MouseEvent) => {
+      if (!importMenuRef.current?.contains(e.target as Node)) setImportMenu(false)
+    }
+    document.addEventListener('mousedown', close)
+    return () => document.removeEventListener('mousedown', close)
+  }, [importMenu])
   const [showPax, setShowPax] = useState(false)
   const [fProperty, setFProperty] = useState('')
   const [fCheckIn, setFCheckIn] = useState('')
@@ -67,6 +84,7 @@ export default function BookingsPage() {
   useEffect(() => {
     setReservations(loadReservations())
     setProperties(loadProperties())
+    setIsAdmin(isAdminType(currentUserType()))
     setLoading(false)
   }, [])
 
@@ -251,8 +269,69 @@ export default function BookingsPage() {
               <Plus className="h-4 w-4 mr-2" />
               Agregar Reserva
             </Link>}
+            {canEdit && isAdmin && (
+              <div className="relative" ref={importMenuRef}>
+                <button
+                  type="button"
+                  id="importMenuButton"
+                  onClick={() => setImportMenu(v => !v)}
+                  aria-haspopup="menu"
+                  aria-expanded={importMenu}
+                  className="inline-flex items-center px-4 py-2 border border-gray-300 shadow-sm text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50"
+                >
+                  <Upload className="h-4 w-4 mr-2" />
+                  Importar
+                  <ChevronDown className="h-4 w-4 ml-1" />
+                </button>
+                {importMenu && (
+                  <div role="menu" className="absolute right-0 z-20 mt-2 w-60 rounded-md border border-gray-200 bg-white py-1 shadow-lg">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => { setImportMenu(false); setImportNotice(''); setImportOpen(true) }}
+                      className="flex w-full items-center px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100"
+                    >
+                      <Upload className="h-4 w-4 mr-2 text-indigo-600" />
+                      Desde Excel o CSV…
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => { setImportMenu(false); downloadCsv(reservationImportTemplateCsv(), 'Plantilla reservas.csv') }}
+                      className="flex w-full items-center px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100"
+                    >
+                      <Download className="h-4 w-4 mr-2 text-indigo-600" />
+                      Descargar plantilla (CSV)
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
+
+        {importNotice && (
+          <div id="importNotice" className="mb-4 flex items-start justify-between gap-3 rounded-md border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">
+            <span>{importNotice}</span>
+            <button type="button" onClick={() => setImportNotice('')} className="text-green-700 hover:text-green-900" aria-label="Cerrar">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+        {importOpen && (
+          <ReservationImportModal
+            onClose={() => setImportOpen(false)}
+            onImported={({ reservations: n, blocks, cocheras }) => {
+              setImportOpen(false)
+              setReservations(loadReservations())
+              setImportNotice([
+                n ? `Se importaron ${n === 1 ? '1 reserva' : `${n} reservas`}. Completá en cada una los datos que faltan (Editar).` : '',
+                blocks ? `Se cerraron en el calendario las fechas de ${blocks === 1 ? '1 bloqueo' : `${blocks} bloqueos`} (dueños, arreglos).` : '',
+                cocheras ? `Se ${cocheras === 1 ? 'creó 1 cochera' : `crearon ${cocheras} cocheras`}: completá su dirección en Propiedades → Cocheras.` : '',
+              ].filter(Boolean).join(' '))
+            }}
+          />
+        )}
 
         {showCsv && (
           <ReservationsCsvModal

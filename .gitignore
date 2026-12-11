@@ -57,3 +57,8 @@ prompts-exactos*
 
 # Archivos subidos (videos de reservas). Datos reales, NO versionar; incluir en el backup.
 /storage/
+
+# Planillas del cliente (datos de huéspedes y propiedades). NO versionar.
+*.xlsx
+*.xls
+*.csv

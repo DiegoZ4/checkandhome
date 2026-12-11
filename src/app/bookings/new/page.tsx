@@ -684,6 +684,9 @@ function BookingForm() {
         newErrors.importe = `El importe no alcanza a cubrir limpieza, servicio${calc.petsIncluded && calc.mascotasValue > 0 ? ' y mascotas' : ''} (${currencySymbol}${money(r2(calc.importe - calc.valorNoches))})`
       }
     }
+    // Reservas importadas sin canal / moneda reconocidos: hay que elegirlos.
+    if (!data.channel) newErrors.channel = 'Elegí el canal'
+    if (!data.currency) newErrors.currency = 'Elegí la moneda'
     if (manualChanged && !adminUser) {
       if (importeModo === 'MANUAL') newErrors.importe = 'Sólo un Admin puede ingresar o cambiar el importe manual'
       else newErrors.channel = 'Esta reserva tiene un importe manual cargado por un Admin: sólo un Admin puede cambiar el canal'
@@ -1192,8 +1195,10 @@ function BookingForm() {
                   <select id="currency" name="currency" value={data.currency} onChange={handleChange}
                     disabled={data.channel === 'AIRBNB'}
                     className={`mt-1 ${inputClass()} disabled:bg-gray-100 disabled:cursor-not-allowed`}>
+                    {!data.currency && <option value="">Elegí la moneda</option>}
                     {CURRENCY_OPTIONS.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </select>
+                  {errors.currency && <p className="mt-2 text-sm text-red-600">{errors.currency}</p>}
                   {data.channel === 'AIRBNB' && (
                     data.currency === AIRBNB_CURRENCY ? (
                       <p className="mt-1 text-xs text-gray-500">Airbnb: Dólar Blue (venta), fijo.</p>
@@ -1210,6 +1215,7 @@ function BookingForm() {
                 <div>
                   <label htmlFor="channel" className="block text-sm font-medium text-gray-700">Canal de Reserva</label>
                   <select id="channel" name="channel" value={data.channel} onChange={handleChange} className={`mt-1 ${inputClass()}`}>
+                    {!data.channel && <option value="">Elegí el canal</option>}
                     {CHANNELS.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </select>
                   {errors.channel && <p className="mt-2 text-sm text-red-600">{errors.channel}</p>}
@@ -1511,6 +1517,7 @@ function BookingForm() {
                     disabled={senaWaived}
                     className={`mt-1 ${inputClass('senaPct')} disabled:bg-gray-100 disabled:cursor-not-allowed`}
                   >
+                    {!SENA_OPTIONS.map(String).includes(String(data.senaPct)) && <option value={data.senaPct}>Elegí el %</option>}
                     {SENA_OPTIONS.map(s => <option key={s} value={s}>{s}%</option>)}
                   </select>
                   {errors.senaPct && <p className="mt-2 text-sm text-red-600">{errors.senaPct}</p>}

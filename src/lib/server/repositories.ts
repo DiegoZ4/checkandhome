@@ -117,7 +117,7 @@ const shortDate = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0
  * ignoreIds: reservas que se cancelan o se borran en el mismo guardado (pendientes
  * superpuestas al confirmar, o la original de un Cambio de Depto): no cuentan como ocupadas.
  */
-async function checkAvailability(item: Item, ignoreIds: bigint[] = []) {
+async function checkAvailability(item: Item, ignoreIds: bigint[] = [], opts: { minNights?: boolean } = {}) {
   if (item.status === 'CANCELADA') return
   const id = toBigId(item.id)
   const propertyId = String(item.propertyId ?? '')
@@ -153,7 +153,7 @@ async function checkAvailability(item: Item, ignoreIds: bigint[] = []) {
   // bloquea por un plan que se aplicó después.
   const sameStay = !!prev && prev.propertyId === propertyId && prev.checkInDate === checkIn && prev.checkOutDate === checkOut
   // Cambio de Depto: la reubicación no se bloquea por el mínimo de noches.
-  if (!sameStay && item.channel !== 'CAMBIO_DEPTO') {
+  if (opts.minNights !== false && !sameStay && item.channel !== 'CAMBIO_DEPTO') {
     const nights = nightsBetween(checkIn, checkOut)
     const entries = await prisma.rateEntry.findMany({ where: { propertyId, date: { gte: checkIn, lt: checkOut } } })
     const idsOf = (v: unknown) => (Array.isArray(v) ? v.map(String) : [])
@@ -250,6 +250,114 @@ async function checkDocuments(item: Item, ctx?: ApplyContext) {
     if (missing.every((d) => before.includes(d))) return
   }
   throw new BadItemError(`No se puede confirmar la reserva: falta ${missingDocumentsText(missing)}. No se guardaron los cambios.`)
+}
+
+/**
+ * Importación de reservas desde la planilla (Reservas → Importar, sólo Admin). Son reservas ya
+ * tomadas antes de usar el sistema: figuran con el estado de la planilla aunque no tengan el DNI
+ * ni el comprobante cargados, y no se les aplica el mínimo de noches de los planes. Sí se
+ * controla que sean nuevas y que las confirmadas no se superpongan con las guardadas ni entre
+ * ellas. Todo o nada (una transacción).
+ */
+/** Bloqueo del calendario de la importación: cierra las noches [checkIn, checkOut). */
+export interface ImportBlockInput {
+  propertyId: string
+  checkIn: string
+  checkOut: string
+}
+
+const nameKey = (v: unknown) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase()
+  .replace(/[^A-Z0-9]+/g, ' ').trim()
+
+function nightsOf(checkIn: string, checkOut: string): string[] {
+  const out: string[] = []
+  const day = new Date(`${checkIn}T00:00:00Z`)
+  for (let key = checkIn; key < checkOut && out.length <= 400; ) {
+    out.push(key)
+    day.setUTCDate(day.getUTCDate() + 1)
+    key = day.toISOString().slice(0, 10)
+  }
+  return out
+}
+
+/**
+ * Importación de la planilla de reservas (sólo Admin, todo o nada en las validaciones):
+ * - cocheras: cocheras nuevas (sólo nombre) que usan las reservas de la importación;
+ * - items: reservas nuevas;
+ * - blocks: noches que se cierran en el calendario (filas sin huésped: dueños, arreglos…);
+ *   una noche ya cargada conserva su precio y sus planes, una nueva queda sin precio.
+ */
+export async function importReservations(items: Item[], ctx: ApplyContext,
+  extra: { cocheras?: Item[]; blocks?: ImportBlockInput[] } = {}) {
+  if (!isAdminType(ctx.userType)) throw new ForbiddenItemError('Sólo un Admin puede importar reservas.')
+  const cocheras = extra.cocheras ?? []
+  const blocks = extra.blocks ?? []
+  if (!items.length && !blocks.length) throw new BadItemError('No hay reservas ni bloqueos para importar.')
+  const ids = items.map((i) => toBigId(i.id))
+  if (new Set(ids.map(String)).size !== ids.length) throw new BadItemError('Hay reservas repetidas en la importación.')
+  const taken = ids.length ? await prisma.reservation.count({ where: { id: { in: ids } } }) : 0
+  if (taken) throw new BadItemError('Algunas reservas de la importación ya existen. Volvé a abrir el archivo.')
+
+  // Cocheras nuevas: sólo cocheras, con nombre, ids nuevos y sin repetir el nombre de una guardada.
+  const activeProps = await prisma.property.findMany({ where: { eliminado: false }, select: { id: true, name: true } })
+  const activeNames = new Set(activeProps.map((p) => nameKey(p.name)))
+  const cocheraIds = cocheras.map((c) => toBigId(c.id))
+  if (cocheraIds.length && await prisma.property.count({ where: { id: { in: cocheraIds } } })) {
+    throw new BadItemError('Alguna cochera nueva de la importación ya existe. Volvé a abrir el archivo.')
+  }
+  for (const c of cocheras) {
+    if (c.category !== 'cochera' || !nameKey(c.name)) throw new BadItemError('Cochera nueva inválida.')
+    if (activeNames.has(nameKey(c.name))) throw new BadItemError(`Ya existe una propiedad «${c.name}»: vinculala en lugar de crearla.`)
+    activeNames.add(nameKey(c.name))
+  }
+
+  // Bloqueos: propiedad guardada y fechas válidas.
+  const propIds = new Set(activeProps.map((p) => String(p.id)))
+  const nights = new Map<string, { propertyId: string; date: string }>()
+  for (const b of blocks) {
+    const propertyId = String(b?.propertyId ?? '')
+    const checkIn = String(b?.checkIn ?? ''), checkOut = String(b?.checkOut ?? '')
+    if (!propIds.has(propertyId)) throw new BadItemError('Un bloqueo de la importación es de una propiedad que no existe.')
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(checkIn) || !/^\d{4}-\d{2}-\d{2}$/.test(checkOut) || checkOut <= checkIn) {
+      throw new BadItemError('Un bloqueo de la importación tiene fechas inválidas.')
+    }
+    const list = nightsOf(checkIn, checkOut)
+    if (list.length > 400) throw new BadItemError('Un bloqueo de la importación es de más de 400 noches.')
+    for (const date of list) nights.set(`${propertyId}|${date}`, { propertyId, date })
+  }
+
+  for (const item of items) {
+    if (item.dniException || item.senaException) throw new BadItemError('La importación no autoriza excepciones de DNI ni de seña.')
+    checkAmounts(item)
+    await checkManualAmount(item, ctx)
+    await checkAvailability(item, [], { minNights: false })
+  }
+  // Confirmadas de la misma importación que se superponen (el check-out queda libre).
+  const confirmed = items.filter((i) => i.status === 'CONFIRMADA')
+  for (const [n, a] of confirmed.entries()) {
+    const b = confirmed.slice(n + 1).find((x) => String(x.propertyId) === String(a.propertyId) &&
+      String(x.checkInDate) < String(a.checkOutDate) && String(x.checkOutDate) > String(a.checkInDate))
+    if (b) {
+      throw new BadItemError(`${a.propertyName || 'Una propiedad'}: dos reservas de la importación se superponen ` +
+        `(${shortDate(String(a.checkInDate))}–${shortDate(String(a.checkOutDate))} y ${shortDate(String(b.checkInDate))}–${shortDate(String(b.checkOutDate))}).`)
+    }
+  }
+  const withCochera = confirmed.filter((i) => i.cocheraEnabled && i.cocheraId)
+  for (const [n, a] of withCochera.entries()) {
+    const b = withCochera.slice(n + 1).find((x) => String(x.cocheraId) === String(a.cocheraId) &&
+      String(x.checkInDate) < String(a.checkOutDate) && String(x.checkOutDate) > String(a.checkInDate))
+    if (b) throw new BadItemError('Dos reservas de la importación usan la misma cochera en fechas que se superponen.')
+  }
+
+  if (cocheras.length) await properties.apply({ upsert: cocheras.map((c) => ({ ...c, photos: [], eliminado: false })) })
+  if (items.length) await reservationRows.apply({ upsert: items })
+  if (nights.size) {
+    await prisma.$transaction([...nights.values()].map(({ propertyId, date }) => prisma.rateEntry.upsert({
+      where: { propertyId_date: { propertyId, date } },
+      create: { propertyId, date, price: 0, available: false, status: 'cerrado', closedUntil: null, planIds: [], extra: {} },
+      update: { available: false, status: 'cerrado', closedUntil: null },
+    })))
+  }
 }
 
 export const reservations: Collection = {

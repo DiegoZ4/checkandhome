@@ -1,12 +1,15 @@
 'use client'
 
-import { Suspense, useState, useEffect } from 'react'
-import { Home, Car, Plus, Search, Trash2, Edit, Eye, MapPin, List, LayoutGrid, AlertTriangle, X } from 'lucide-react'
+import { Suspense, useState, useEffect, useRef } from 'react'
+import { Home, Car, Plus, Search, Trash2, Edit, Eye, MapPin, List, LayoutGrid, AlertTriangle, X, ChevronDown, Upload, Download } from 'lucide-react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import Navbar from '@/components/Navbar'
 import { loadProperties, saveProperties, Property, PropertyCategory } from '@/lib/properties'
 import { canCurrent } from '@/lib/permissions'
+import PropertyImportModal from '@/components/PropertyImportModal'
+import { importTemplateCsv } from '@/lib/propertyImport'
+import { downloadCsv } from '@/lib/reservationsCsv'
 
 function PropertiesTable() {
   const searchParams = useSearchParams()
@@ -23,6 +26,20 @@ function PropertiesTable() {
   const Icon = isCochera ? Car : Home
   const addLabel = isCochera ? 'Agregar Cochera' : 'Agregar Propiedad'
   const viewMode = viewModeOverride ?? (isCochera ? 'grid' : 'list')
+
+  // Importar alojamientos desde Excel / CSV (menú junto a «Agregar Propiedad»).
+  const [importMenu, setImportMenu] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
+  const [importNotice, setImportNotice] = useState('')
+  const importMenuRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!importMenu) return
+    const close = (e: MouseEvent) => {
+      if (!importMenuRef.current?.contains(e.target as Node)) setImportMenu(false)
+    }
+    document.addEventListener('mousedown', close)
+    return () => document.removeEventListener('mousedown', close)
+  }, [importMenu])
 
   // Eliminar alojamientos es una acción exclusiva del tipo de usuario admin.
   const [isAdmin, setIsAdmin] = useState(false)
@@ -119,8 +136,65 @@ function PropertiesTable() {
               <Plus className="h-4 w-4 mr-2" />
               {addLabel}
             </Link>
+            {!isCochera && (
+              <div className="relative" ref={importMenuRef}>
+                <button
+                  type="button"
+                  id="importMenuButton"
+                  onClick={() => setImportMenu(v => !v)}
+                  aria-haspopup="menu"
+                  aria-expanded={importMenu}
+                  className="inline-flex items-center px-4 py-2 border border-gray-300 shadow-sm text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50"
+                >
+                  <Upload className="h-4 w-4 mr-2" />
+                  Importar
+                  <ChevronDown className="h-4 w-4 ml-1" />
+                </button>
+                {importMenu && (
+                  <div role="menu" className="absolute right-0 z-20 mt-2 w-60 rounded-md border border-gray-200 bg-white py-1 shadow-lg">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => { setImportMenu(false); setImportNotice(''); setImportOpen(true) }}
+                      className="flex w-full items-center px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100"
+                    >
+                      <Upload className="h-4 w-4 mr-2 text-indigo-600" />
+                      Desde Excel o CSV…
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => { setImportMenu(false); downloadCsv(importTemplateCsv(), 'Plantilla propiedades.csv') }}
+                      className="flex w-full items-center px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100"
+                    >
+                      <Download className="h-4 w-4 mr-2 text-indigo-600" />
+                      Descargar plantilla (CSV)
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>}
         </div>
+
+        {importNotice && (
+          <div id="importNotice" className="mb-4 flex items-start justify-between gap-3 rounded-md border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">
+            <span>{importNotice}</span>
+            <button type="button" onClick={() => setImportNotice('')} className="text-green-700 hover:text-green-900" aria-label="Cerrar">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+        {importOpen && (
+          <PropertyImportModal
+            onClose={() => setImportOpen(false)}
+            onImported={n => {
+              setImportOpen(false)
+              setProperties(loadProperties())
+              setImportNotice(`Se importaron ${n === 1 ? '1 alojamiento' : `${n} alojamientos`}. Revisá los que tienen datos para completar (Editar).`)
+            }}
+          />
+        )}
 
         {/* Buscador + Alternar vista */}
         <div className="mb-6 flex flex-col sm:flex-row sm:items-end gap-3">

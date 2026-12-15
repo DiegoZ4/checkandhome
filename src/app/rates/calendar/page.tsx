@@ -1,9 +1,12 @@
 'use client'
 
 import { useState, useEffect, useMemo, useRef } from 'react'
-import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Search, X, Save } from 'lucide-react'
+import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Search, X, Save, Upload, Download, ChevronDown } from 'lucide-react'
 import Link from 'next/link'
 import Navbar from '@/components/Navbar'
+import RateImportModal from '@/components/RateImportModal'
+import { rateImportTemplateCsv } from '@/lib/rateImport'
+import { downloadCsv } from '@/lib/reservationsCsv'
 import { loadProperties, Property } from '@/lib/properties'
 import { loadReservations, type Reservation } from '@/lib/reservations'
 import { canCurrent } from '@/lib/permissions'
@@ -91,6 +94,20 @@ export default function RatesCalendarPage() {
   // modificar tarifas (p. ej. Reservas) usa el calendario sólo para consultar.
   const [bookings, setBookings] = useState<Reservation[]>([])
   const canEdit = canCurrent('rates.edit')
+
+  // Importar precios desde Excel / CSV (quien puede modificar tarifas).
+  const [importMenu, setImportMenu] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
+  const [importNotice, setImportNotice] = useState('')
+  const importMenuRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!importMenu) return
+    const close = (e: MouseEvent) => {
+      if (!importMenuRef.current?.contains(e.target as Node)) setImportMenu(false)
+    }
+    document.addEventListener('mousedown', close)
+    return () => document.removeEventListener('mousedown', close)
+  }, [importMenu])
 
   useEffect(() => {
     const list = loadProperties().filter(p => !p.eliminado && (p.category || 'alojamiento') === 'alojamiento')
@@ -308,7 +325,64 @@ export default function RatesCalendarPage() {
           {!canEdit && (
             <span className="ml-3 rounded-full bg-gray-100 px-3 py-1 text-xs font-medium text-gray-600">Modo consulta</span>
           )}
+          {canEdit && (
+            <div className="relative ml-auto" ref={importMenuRef}>
+              <button
+                type="button"
+                id="rateImportMenuButton"
+                onClick={() => setImportMenu(v => !v)}
+                aria-haspopup="menu"
+                aria-expanded={importMenu}
+                className="inline-flex items-center px-4 py-2 border border-gray-300 shadow-sm text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50"
+              >
+                <Upload className="h-4 w-4 mr-2" />
+                Importar precios
+                <ChevronDown className="h-4 w-4 ml-1" />
+              </button>
+              {importMenu && (
+                <div role="menu" className="absolute right-0 z-30 mt-2 w-60 rounded-md border border-gray-200 bg-white py-1 shadow-lg">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => { setImportMenu(false); setImportNotice(''); setImportOpen(true) }}
+                    className="flex w-full items-center px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100"
+                  >
+                    <Upload className="h-4 w-4 mr-2 text-indigo-600" />
+                    Desde Excel o CSV…
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => { setImportMenu(false); downloadCsv(rateImportTemplateCsv(), 'Plantilla precios.csv') }}
+                    className="flex w-full items-center px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100"
+                  >
+                    <Download className="h-4 w-4 mr-2 text-indigo-600" />
+                    Descargar plantilla (CSV)
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
+
+        {importNotice && (
+          <div id="rateImportNotice" className="mb-4 flex items-start justify-between gap-3 rounded-md border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">
+            <span>{importNotice}</span>
+            <button type="button" onClick={() => setImportNotice('')} aria-label="Cerrar aviso" className="text-green-700 hover:text-green-900">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+        {importOpen && (
+          <RateImportModal
+            onClose={() => setImportOpen(false)}
+            onImported={n => {
+              setImportOpen(false)
+              setRates(loadRates())
+              setImportNotice(`Se cargaron ${n === 1 ? '1 precio' : `${n} precios`} en el calendario.`)
+            }}
+          />
+        )}
 
         {/* Controles: mes/año + HOY */}
         <div className="flex flex-wrap items-center gap-3 mb-4">

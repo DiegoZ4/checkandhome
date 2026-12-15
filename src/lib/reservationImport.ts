@@ -224,7 +224,7 @@ function nameTokens(key: string): string[] {
   return t
 }
 /** ¿El nombre del archivo es una abreviatura del de la propiedad? («CHAPA H II» → «CHAPA HORNERO II»). */
-function abbreviates(fileKey: string, propertyKey: string): boolean {
+export function abbreviates(fileKey: string, propertyKey: string): boolean {
   const a = nameTokens(fileKey), b = nameTokens(propertyKey)
   if (a.length !== b.length || a.join(' ') === b.join(' ')) return false
   return a.every((x, i) => x === b[i] || (!ROMAN.test(x) && !ROMAN.test(b[i]) && /^[A-Z]/.test(x) && b[i].startsWith(x)))

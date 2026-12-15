@@ -447,6 +447,54 @@ function splitRateId(id: string) {
   return { propertyId: id.slice(0, i), date: id.slice(i + 1) }
 }
 
+/** Precio de una noche de la planilla de precios. */
+export interface RateImportInput {
+  propertyId: string
+  date: string
+  price: number
+}
+
+/**
+ * Importación de precios del calendario (permiso rates.edit; la ruta lo controla). Valida todo
+ * antes de guardar y guarda en una sola transacción. Sólo cambia el precio: la disponibilidad y
+ * los planes de cada noche se conservan; una noche nueva queda abierta y sin planes.
+ */
+export async function importRates(input: RateImportInput[]) {
+  if (!input.length) throw new BadItemError('No hay precios para importar.')
+  if (input.length > 100000) throw new BadItemError('Demasiados precios en una importación (máximo 100.000).')
+  const props = await prisma.property.findMany({ where: { eliminado: false }, select: { id: true, category: true } })
+  const alojamientos = new Set(props.filter((p) => (p.category || 'alojamiento') === 'alojamiento').map((p) => String(p.id)))
+  const items = new Map<string, RateImportInput>()
+  for (const it of input) {
+    const propertyId = String(it?.propertyId ?? '')
+    const date = String(it?.date ?? '')
+    const price = Number(it?.price)
+    if (!alojamientos.has(propertyId)) throw new BadItemError('Un precio de la importación es de un alojamiento que no existe.')
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new BadItemError(`Fecha inválida en la importación: ${date}`)
+    if (!Number.isFinite(price) || price <= 0 || price > 1_000_000) throw new BadItemError(`Precio inválido en la importación: ${it?.price}`)
+    items.set(`${propertyId}|${date}`, { propertyId, date, price: Math.round(price * 100) / 100 })
+  }
+  // Noches que ya existen: sólo se actualiza el precio; las demás se crean juntas (mucho más
+  // rápido que una consulta por noche en un año entero de todos los alojamientos).
+  const propertyIds = [...new Set([...items.values()].map((i) => i.propertyId))]
+  const existing = new Set((await prisma.rateEntry.findMany({
+    where: { propertyId: { in: propertyIds } }, select: { propertyId: true, date: true },
+  })).map((e) => `${e.propertyId}|${e.date}`))
+  const toCreate = [...items.entries()].filter(([k]) => !existing.has(k)).map(([, i]) => i)
+  const toUpdate = [...items.entries()].filter(([k]) => existing.has(k)).map(([, i]) => i)
+  await prisma.$transaction([
+    ...(toCreate.length ? [prisma.rateEntry.createMany({
+      data: toCreate.map(({ propertyId, date, price }) => ({
+        propertyId, date, price, available: true, status: 'abierto', closedUntil: null, planIds: [], extra: {},
+      })),
+    })] : []),
+    ...toUpdate.map(({ propertyId, date, price }) => prisma.rateEntry.update({
+      where: { propertyId_date: { propertyId, date } }, data: { price },
+    })),
+  ])
+  return items.size
+}
+
 export const rates: Collection = {
   async list() {
     const rows = await prisma.rateEntry.findMany({ orderBy: [{ propertyId: 'asc' }, { date: 'asc' }] })

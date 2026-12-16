@@ -114,10 +114,13 @@ export function matchesFilters(p: Property, q: StayQuote, f: ExtraFilters, usdAr
 /**
  * Alojamientos de la zona pedida, con capacidad para los huéspedes, que admitan las
  * mascotas y cumplan los filtros adicionales (presupuesto, comodidades, etc.).
- * - Vista Tarjetas (por defecto): sólo los libres TODA la estadía, por total.
+ * - Vista Tarjetas (por defecto): los libres TODA la estadía y los que sólo tienen una
+ *   reserva pendiente de DNI (la tarjeta dice «No disponible», con Ver detalle), por total.
  * - Vista Calendario (partial: true): también los que tienen alguna noche ocupada o
  *   bloqueada (la disponibilidad es el único criterio parcial): primero los libres toda
  *   la estadía, después por cantidad de noches libres y, a igualdad, por total.
+ * Noches libres = las que no tienen confirmada, pendiente de DNI ni bloqueo de Oficina
+ * (una pendiente de seña no resta).
  */
 export function runSearch(
   properties: Property[],
@@ -132,9 +135,11 @@ export function runSearch(
       const quote = quoteStay(property, { checkIn: c.checkIn, checkOut: c.checkOut, adults: c.adults, minors: c.minors, pets: c.pets }, data)
       return { property, quote, freeNights: quote.nightCount - quote.occupied.length }
     })
-    // Tarjetas: libres toda la estadía y cumpliendo el mínimo de noches de los planes.
-    // Calendario (partial): también las parciales y las que no cumplen el mínimo (se avisa).
-    .filter(({ quote }) => (partial || (quote.available && quote.meetsMinNights)) && quote.fitsGuests && quote.acceptsPets)
+    // Tarjetas: libres toda la estadía (o sólo impedidas por una pendiente de DNI) y cumpliendo
+    // el mínimo de noches de los planes. Calendario (partial): también las parciales y las que no
+    // cumplen el mínimo (se avisa).
+    .filter(({ quote }) => (partial || ((quote.available || quote.onlyPendingDni) && quote.meetsMinNights)) &&
+      quote.fitsGuests && quote.acceptsPets)
     .filter(({ property, quote }) => matchesFilters(property, quote, filters, data.usdArs))
     .sort((a, b) =>
       Number(b.quote.available) - Number(a.quote.available) ||

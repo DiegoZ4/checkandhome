@@ -6,7 +6,7 @@ import { deleteVideosOf, linkVideo } from './videos'
 import { minNightsIssue, minNightsRule, nightsBetween, plansOf } from '@/lib/ratePlans'
 import type { RatePlan } from '@/lib/rates'
 import { canEnterManualAmount, canWaiveSena, isAdminType } from '@/lib/permissions'
-import { missingDocuments, missingDocumentsText } from '@/lib/reservations'
+import { missingDocuments, missingDocumentsText, PENDING_DNI_BLOCKED } from '@/lib/reservations'
 
 /**
  * Repositorios por entidad. Todos exponen la misma interfaz:
@@ -109,11 +109,31 @@ const reservationRows = numericIdCollection(prisma.reservation as unknown as Del
 const shortDate = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`
 
 /**
- * Verifica la disponibilidad antes de guardar: la propiedad (y la cochera, si se pidió)
- * no puede tener otra reserva CONFIRMADA que se cruce con las fechas (las pendientes no
- * ocupan noches, igual que en el buscador de disponibilidad). El día de check-out queda
- * libre. Si la reserva ya existía y no cambió estado / propiedad / cochera / fechas, no
- * se vuelve a verificar (para poder editar otros datos de reservas viejas).
+ * Pendiente vencida (mismo criterio que isPendingExpired en reservations.ts). El vencimiento se
+ * guarda como fecha y hora local de Argentina sin zona ("2026-12-01T18:00"): se lee en UTC−3
+ * para no depender de la zona horaria del servidor.
+ */
+function pendingExpired(extra: Item, now = Date.now()): boolean {
+  if (extra.pendingNoExpiry || !extra.pendingExpiresAt) return false
+  const v = String(extra.pendingExpiresAt)
+  const withZone = /([zZ]|[+-]\d\d:?\d\d)$/.test(v) ? v : `${v.length === 16 ? `${v}:00` : v}-03:00`
+  const t = Date.parse(withZone)
+  return Number.isFinite(t) && t <= now
+}
+
+/** Pendiente de DNI vigente: ocupa sus noches igual que una confirmada. */
+const isBlockingPendingRow = (r: { status: string; extra: unknown }) => {
+  const extra = (r.extra || {}) as Item
+  return r.status === 'PENDIENTE' && extra.pendienteDe === 'DNI' && !pendingExpired(extra)
+}
+
+/**
+ * Verifica la disponibilidad antes de guardar (misma regla que el buscador y el formulario):
+ * la propiedad (y la cochera, si se pidió) no puede tener otra reserva CONFIRMADA ni otra
+ * PENDIENTE DE DNI vigente que se cruce con las fechas. Las pendientes de seña (o sin tipo),
+ * las vencidas y las canceladas no ocupan. El día de check-out queda libre. Si la reserva ya
+ * existía y no cambió estado / tipo de pendiente / propiedad / cochera / fechas, no se vuelve
+ * a verificar (para poder editar otros datos de reservas viejas).
  * ignoreIds: reservas que se cancelan o se borran en el mismo guardado (pendientes
  * superpuestas al confirmar, o la original de un Cambio de Depto): no cuentan como ocupadas.
  */
@@ -127,25 +147,43 @@ async function checkAvailability(item: Item, ignoreIds: bigint[] = [], opts: { m
   if (checkIn >= checkOut) throw new BadItemError('El check-out debe ser posterior al check-in.')
 
   const prev = await prisma.reservation.findUnique({ where: { id } })
-  // Al confirmar una pendiente se vuelve a verificar: otra pudo confirmarse en esas noches.
-  const sameDates = !!prev && prev.status === item.status && prev.checkInDate === checkIn && prev.checkOutDate === checkOut
-  const overlapping = { id: { notIn: [id, ...ignoreIds] }, status: 'CONFIRMADA', checkInDate: { lt: checkOut }, checkOutDate: { gt: checkIn } }
+  // Al confirmar una pendiente (o pasarla de seña a DNI) se vuelve a verificar: otra pudo
+  // ocupar esas noches mientras tanto.
+  const kindOf = (status: unknown, pendienteDe: unknown) => (status === 'PENDIENTE' ? pendienteDe ?? null : null)
+  const sameDates = !!prev && prev.status === item.status &&
+    kindOf(prev.status, ((prev.extra || {}) as Item).pendienteDe) === kindOf(item.status, item.pendienteDe) &&
+    prev.checkInDate === checkIn && prev.checkOutDate === checkOut
+  const range = { id: { notIn: [id, ...ignoreIds] }, checkInDate: { lt: checkOut }, checkOutDate: { gt: checkIn } }
   const who = (r: { firstName: string; lastName: string; checkInDate: string; checkOutDate: string }) =>
     `del ${shortDate(r.checkInDate)} al ${shortDate(r.checkOutDate)} (${`${r.firstName} ${r.lastName}`.trim() || 'sin nombre'})`
+  // Primero la confirmada (prioridad en el mensaje), después la pendiente de DNI.
+  const clashIn = async (where: Record<string, unknown>) => {
+    const confirmed = await prisma.reservation.findFirst({ where: { ...range, ...where, status: 'CONFIRMADA' } })
+    if (confirmed) return { r: confirmed, dni: false }
+    const pending = await prisma.reservation.findMany({ where: { ...range, ...where, status: 'PENDIENTE' } })
+    const dni = pending.find(isBlockingPendingRow)
+    return dni ? { r: dni, dni: true } : null
+  }
 
   if (!(sameDates && prev!.propertyId === propertyId)) {
-    const clash = await prisma.reservation.findFirst({ where: { ...overlapping, propertyId } })
+    const clash = await clashIn({ propertyId })
+    if (clash?.dni) {
+      throw new BadItemError(`${PENDING_DNI_BLOCKED} ${clash.r.propertyName || 'La propiedad'}: reserva ${who(clash.r)}. No se guardaron los cambios.`)
+    }
     if (clash) {
       throw new BadItemError(
-        `${clash.propertyName || 'La propiedad'} ya está reservada ${who(clash)}. No se guardaron los cambios.`,
+        `${clash.r.propertyName || 'La propiedad'} ya está reservada ${who(clash.r)}. No se guardaron los cambios.`,
       )
     }
   }
 
   const cocheraId = item.cocheraEnabled ? String(item.cocheraId ?? '') : ''
   if (cocheraId && !(sameDates && prev!.cocheraEnabled && prev!.cocheraId === cocheraId)) {
-    const clash = await prisma.reservation.findFirst({ where: { ...overlapping, cocheraEnabled: true, cocheraId } })
-    if (clash) throw new BadItemError(`La cochera ya está reservada ${who(clash)}. No se guardaron los cambios.`)
+    const clash = await clashIn({ cocheraEnabled: true, cocheraId })
+    if (clash?.dni) {
+      throw new BadItemError(`La cochera tiene una reserva pendiente de DNI ${who(clash.r)}: no es posible realizar una nueva reserva. No se guardaron los cambios.`)
+    }
+    if (clash) throw new BadItemError(`La cochera ya está reservada ${who(clash.r)}. No se guardaron los cambios.`)
   }
 
   // Planes de tarifa del calendario: mínimo de noches (general y según el día de entrada).
@@ -190,11 +228,16 @@ async function checkManualAmount(item: Item, ctx?: ApplyContext) {
     }
   }
   if (canEnterManualAmount(ctx?.userType)) return
-  const prev = await prisma.reservation.findUnique({ where: { id: toBigId(item.id) }, select: { extra: true } })
+  const prev = await prisma.reservation.findUnique({ where: { id: toBigId(item.id) }, select: { extra: true, currency: true } })
   const prevExtra = (prev?.extra || {}) as Item
   const prevManual = prevExtra.importeModo === 'MANUAL'
   if (!manual && !prevManual) return
-  if (!manual || !prevManual || r2(Number(item.importeTotal)) !== r2(Number(prevExtra.importeTotal))) {
+  // Una reserva vieja en pesos pasa a la base en dólares al editarla: su importe en USD es el de
+  // pesos ÷ la cotización con que se convirtió (la registrada, o la que manda el formulario).
+  const toUsd = prev?.currency === 'PESOS' && !prevExtra.montosEnUsd && !!item.montosEnUsd
+  const rate = Number(prevExtra.exchangeRate) || Number(item.exchangeRate)
+  const prevTotal = toUsd ? (rate > 0 ? Number(prevExtra.importeTotal) / rate : NaN) : Number(prevExtra.importeTotal)
+  if (!manual || !prevManual || !(Math.abs(Number(item.importeTotal) - prevTotal) < 0.01)) {
     throw new ForbiddenItemError('Sólo un Admin puede ingresar o cambiar el importe manual de una reserva. No se guardaron los cambios.')
   }
 }
@@ -204,7 +247,8 @@ function checkAmounts(item: Item) {
   const fields: [string, string][] = [
     ['valorNoches', 'El valor noches'], ['importeTotal', 'El importe'], ['mascotasValue', 'El valor de mascotas'],
     ['totalBruto', 'El Total BRUTO'], ['totalNeto', 'El Total NETO'], ['totalPagar', 'El total a pagar'],
-    ['senaValue', 'La seña'], ['senaRecibida', 'La seña recibida'], ['garantia', 'La garantía'],
+    ['senaValue', 'La seña'], ['senaRecibida', 'La seña recibida'], ['senaRecibidaMonto', 'La seña recibida'],
+    ['garantia', 'La garantía'],
   ]
   for (const [key, label] of fields) {
     const v = item[key]
@@ -213,6 +257,10 @@ function checkAmounts(item: Item) {
   // Lo recibido no puede superar el total a pagar (reservas con totales V11).
   if (item.totalPagar != null && item.totalPagar !== '' && Number(item.senaRecibida ?? 0) > Number(item.totalPagar) + 0.005) {
     throw new BadItemError('La seña recibida supera el total a pagar. No se guardaron los cambios.')
+  }
+  // Moneda en que se recibió la seña: pesos o dólares (las reservas viejas no la tienen).
+  if (item.senaRecibidaMoneda != null && item.senaRecibidaMoneda !== 'ARS' && item.senaRecibidaMoneda !== 'USD') {
+    throw new BadItemError('La moneda de la seña recibida tiene que ser pesos o dólares. No se guardaron los cambios.')
   }
   const descuento = Number(item.descuento ?? 0)
   if (descuento < 0 || descuento > 100) throw new BadItemError('El descuento tiene que estar entre 0 y 100%. No se guardaron los cambios.')

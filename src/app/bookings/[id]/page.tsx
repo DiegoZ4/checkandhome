@@ -8,7 +8,6 @@ import Navbar from '@/components/Navbar'
 import {
   currencyRateOf,
   formatRate,
-  bookingTotals,
   importeModoText,
   loadReservations,
   Reservation,
@@ -18,8 +17,12 @@ import {
   getConditionName,
   getCurrencyName,
   pendingExpiryLabel,
-  receivedOf,
+  senaReceivedAsEntered,
+  bookingDisplay,
+  bookingUsd,
+  formatAmount,
 } from '@/lib/reservations'
+import { useExchangeRate } from '@/lib/exchangeRate'
 import { loadProperties, scheduleText } from '@/lib/properties'
 import { buildReservationSummary, copyText } from '@/lib/reservationSummary'
 import { canCurrent } from '@/lib/permissions'
@@ -47,6 +50,9 @@ export default function ReservationDetailPage() {
 
   const [reservation, setReservation] = useState<Reservation | null | undefined>(undefined)
   const [copyState, setCopyState] = useState<'idle' | 'ok' | 'error'>('idle')
+  // Pesos: los importes (base en dólares) se muestran con la cotización de hoy.
+  const { info: rateInfo } = useExchangeRate()
+  const liveRate = rateInfo?.rate ?? null
 
   useEffect(() => {
     setReservation(loadReservations().find(r => r.id === id) || null)
@@ -85,13 +91,16 @@ export default function ReservationDetailPage() {
 
   // Copia el texto de la reserva (con los horarios y el depósito del alojamiento).
   const handleCopy = async () => {
-    const ok = await copyText(buildReservationSummary(r, property))
+    const ok = await copyText(buildReservationSummary(r, property, liveRate))
     setCopyState(ok ? 'ok' : 'error')
     setTimeout(() => setCopyState('idle'), 2500)
   }
 
-  const currencySymbol = r.currency === 'PESOS' ? '$' : 'US$'
-  const amount = (value: number) => `${currencySymbol}${money(value)}`
+  // Importes en la moneda de la reserva (pesos: base en dólares × cotización de hoy).
+  const d = bookingDisplay(r, liveRate)
+  const amount = (value: number) => formatAmount(d, value)
+  const usd = bookingUsd(r, liveRate)
+  const entered = senaReceivedAsEntered(r)
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -194,52 +203,68 @@ export default function ReservationDetailPage() {
                 label="Canal"
                 value={r.condition ? `${getChannelName(r.channel)} (${getConditionName(r.condition)})` : getChannelName(r.channel)}
               />
-              {(r.relocatedFrom || r.relocatedTo) && (
+              {(r.relocatedFrom || r.relocatedTo || r.channel === 'CAMBIO_DEPTO') && (
                 <Field
                   label="Cambio de Depto"
                   value={r.relocatedFrom
                     ? <>Viene de la reserva <Link href={`/bookings/${r.relocatedFrom}`} className="text-indigo-600 underline">#{r.relocatedFrom}</Link></>
-                    : <>Reubicada a la reserva <Link href={`/bookings/${r.relocatedTo}`} className="text-indigo-600 underline">#{r.relocatedTo}</Link></>}
+                    : r.relocatedTo
+                      ? <>Reubicada a la reserva <Link href={`/bookings/${r.relocatedTo}`} className="text-indigo-600 underline">#{r.relocatedTo}</Link></>
+                      : 'Sin reserva anterior (no estaba cargada en el sistema)'}
                 />
               )}
               <Field label="Noches" value={r.nights} />
+              {d.rate && usd && (
+                <Field
+                  label="Base en dólares"
+                  value={`Total a pagar US$${money(Math.round(usd.pagar * 100) / 100)} · en pesos con la cotización de hoy (USD 1 = ARS ${formatRate(d.rate)})`}
+                />
+              )}
               <Field
                 label="Importe"
-                value={`${importeModoText(r)}${r.importeTotal != null ? ` · ${amount(r.importeTotal)} (bruto, sin garantía)` : ''}`}
+                value={`${importeModoText(r)}${d.importeTotal != null ? ` · ${amount(d.importeTotal)} (bruto, sin garantía)` : ''}`}
               />
-              <Field label="Valor noches" value={amount(r.valorNoches)} />
-              <Field label="Mascotas" value={r.mascotasEnabled ? `${r.mascotasQty} - ${amount(r.mascotasValue)}` : 'No'} />
-              {r.limpiezaValue != null && r.servicioValue != null ? (
+              <Field label="Valor noches" value={amount(d.valorNoches)} />
+              <Field label="Mascotas" value={r.mascotasEnabled ? `${r.mascotasQty} - ${amount(d.mascotasValue)}` : 'No'} />
+              {d.limpiezaValue != null && d.servicioValue != null ? (
                 <>
-                  <Field label="Limpieza" value={amount(r.limpiezaValue)} />
-                  <Field label="Servicio check-in/out" value={amount(r.servicioValue)} />
+                  <Field label="Limpieza" value={amount(d.limpiezaValue)} />
+                  <Field label="Servicio check-in/out" value={amount(d.servicioValue)} />
                 </>
               ) : (
-                <Field label="Cargos (limpieza + servicio)" value={amount(r.cargos)} />
+                <Field label="Cargos (limpieza + servicio)" value={amount(d.cargos)} />
               )}
-              <Field label="Total BRUTO (antes del descuento)" value={amount(bookingTotals(r).bruto)} />
+              <Field label="Total BRUTO (antes del descuento)" value={amount(d.bruto)} />
               <Field
                 label="Descuento sobre noches"
-                value={r.descuento ? `${r.descuento}% (− ${amount(bookingTotals(r).descuento)})` : '-'}
+                value={r.descuento ? `${r.descuento}% (− ${amount(d.descuento)})` : '-'}
               />
-              <Field label="Total NETO (con descuento)" value={amount(bookingTotals(r).neto)} />
-              {bookingTotals(r).pagar - bookingTotals(r).neto > 0.005 && (
-                <Field label="Extra mascotas (Booking)" value={amount(Math.round((bookingTotals(r).pagar - bookingTotals(r).neto) * 100) / 100)} />
+              <Field label="Total NETO (con descuento)" value={amount(d.neto)} />
+              {d.mascotasExtra > 0 && (
+                <Field label="Extra mascotas (Booking)" value={amount(d.mascotasExtra)} />
               )}
-              <Field label="Total a pagar" value={amount(bookingTotals(r).pagar)} />
+              <Field label="Total a pagar" value={amount(d.pagar)} />
               <Field
                 label="Cochera"
-                value={r.cocheraEnabled ? `${amount(r.cocheraValue)}${r.totalPagar != null ? ' (aparte, no suma al total)' : ''}` : 'No'}
+                value={r.cocheraEnabled ? `${amount(d.cocheraValue)}${r.totalPagar != null ? ' (aparte, no suma al total)' : ''}` : 'No'}
               />
               <Field
                 label="Seña"
                 value={r.senaException
                   ? r.channel === 'AIRBNB' ? 'Sin seña (Airbnb)' : 'Sin seña (excepción autorizada por admin)'
-                  : `${r.senaPct}% (${amount(r.senaValue)})`}
+                  : `${r.senaPct}% (${amount(d.senaValue)})`}
               />
-              <Field label="Seña recibida" value={amount(receivedOf(r))} />
-              <Field label="Restante" value={amount(r.restante)} />
-              {!!r.garantia && <Field label="Garantía reembolsable (aparte)" value={amount(r.garantia)} />}
+              <Field
+                label="Seña recibida"
+                value={r.montosEnUsd && r.senaRecibidaMoneda
+                  // Lo recibido (en la moneda en que se pagó) y lo que cancela en dólares.
+                  ? `${entered.moneda === 'ARS' ? '$' : 'US$'}${money(entered.amount)}${entered.moneda === 'ARS'
+                    ? ` (= US$${money(Math.round((usd?.recibida ?? 0) * 100) / 100)}${r.senaRecibidaCotizacion ? ` a $${formatRate(r.senaRecibidaCotizacion)}` : ''})`
+                    : ''}${d.rate && entered.moneda === 'USD' ? ` (= ${amount(d.recibida)} hoy)` : ''}`
+                  : amount(d.recibida)}
+              />
+              <Field label="Restante" value={amount(d.restante)} />
+              {!!r.garantia && <Field label="Garantía reembolsable (aparte)" value={amount(d.garantia)} />}
               {!!r.exchangeRate && r.exchangeRate !== currencyRateOf(r)?.rate && (
                 <Field
                   label="Tipo de cambio de la conversión"

@@ -18,7 +18,7 @@
 import { emptyProperty, normalize } from './propertyImport'
 import type { Property } from './properties'
 import { addDays, dateKey, getEntry, isEntryAvailable, type RatesMap } from './rates'
-import { calcNights, type ImporteModo, type PendienteDe, type Reservation, type ReservationStatus } from './reservations'
+import { calcNights, roundUp, SENA_PCT_DEFAULT, senaRoundingBase, type ImporteModo, type PendienteDe, type Reservation, type ReservationStatus } from './reservations'
 import type { SheetTable } from './sheetFile'
 
 /** Valor de la vinculación que crea una cochera nueva con el nombre del archivo. */
@@ -519,8 +519,9 @@ export function buildReservationImport(
       limpiezaValue: null,
       servicioValue: null,
       ...amountsFor(channel, p.valor, extra),
-      senaPct: 0,
-      senaValue: 0,
+      // Seña: el porcentaje predeterminado (20 %) sobre el total a pagar; lo recibido arranca en 0.
+      senaPct: SENA_PCT_DEFAULT,
+      senaValue: roundUp(((p.valor ?? 0) + extra) * SENA_PCT_DEFAULT / 100, senaRoundingBase(p.currency)),
       senaRecibida: 0,
       createdAt: now.toISOString(),
     }

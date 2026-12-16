@@ -4,14 +4,17 @@
 
 import {
   DOC_TYPES,
-  bookingTotals,
   importeModoText,
   currencyRateOf,
   getChannelName,
   getConditionName,
   getCurrencyName,
   statusLabel,
-  receivedOf,
+  senaReceivedAsEntered,
+  bookingDisplay,
+  bookingUsd,
+  type DisplayAmounts,
+  type UsdBooking,
   type Reservation,
 } from './reservations'
 import { formatDay } from './rates'
@@ -65,7 +68,14 @@ const asText = (v: string | undefined) => {
 /** "2026-12-01T18:00" (hora local, sin zona) -> "01/12/2026 18:00" */
 const localDateTime = (v: string | undefined) => (v ? `${formatDay(v.slice(0, 10))} ${v.slice(11, 16)}`.trim() : '')
 
-const COLUMNS: [string, (r: Reservation, cocheraName: (id: string) => string) => string | number][] = [
+/** Datos de cada fila: importes en la moneda de la reserva (pesos con la cotización de hoy) y en USD. */
+interface RowCtx {
+  cochera: (id: string) => string
+  d: DisplayAmounts
+  usd: UsdBooking | null
+}
+
+const COLUMNS: [string, (r: Reservation, c: RowCtx) => string | number][] = [
   ['ID', r => r.id],
   ['Estado', r => statusLabel(r)],
   ['Vencimiento de la pendiente', r => (r.status !== 'PENDIENTE' ? '' : r.pendingNoExpiry ? 'Sin vencimiento' : localDateTime(r.pendingExpiresAt))],
@@ -87,31 +97,39 @@ const COLUMNS: [string, (r: Reservation, cocheraName: (id: string) => string) =>
   ['Video', r => yesNo(r.hasVideo || !!r.videoUrl)],
   ['Canal', r => getChannelName(r.channel)],
   ['Condición', r => (r.condition ? getConditionName(r.condition) : '')],
-  ['Cambio de Depto', r => (r.relocatedFrom ? `Viene de #${r.relocatedFrom}` : r.relocatedTo ? `Reubicada a #${r.relocatedTo}` : '')],
+  ['Cambio de Depto', r => (r.relocatedFrom ? `Viene de #${r.relocatedFrom}` : r.relocatedTo ? `Reubicada a #${r.relocatedTo}`
+    : r.channel === 'CAMBIO_DEPTO' ? 'Sin reserva anterior' : '')],
   ['Moneda', r => getCurrencyName(r.currency)],
   ['Cotización (ARS por USD)', r => num(currencyRateOf(r)?.rate ?? null)],
   ['Criterio de la cotización', r => currencyRateOf(r)?.basis || ''],
-  ['Valor noches', r => num(r.valorNoches)],
+  // Importes en la moneda de la reserva. En pesos: base en dólares × cotización de hoy.
+  ['Cotización usada para los pesos (hoy)', (_r, c) => num(c.d.rate)],
+  ['Valor noches', (_r, c) => num(c.d.valorNoches)],
   ['Mascotas', r => (r.mascotasEnabled ? r.mascotasQty : 0)],
-  ['Valor mascotas', r => num(r.mascotasEnabled ? r.mascotasValue : 0)],
-  ['Cochera', (r, cochera) => (r.cocheraEnabled ? cochera(r.cocheraId) || 'Sí' : 'No')],
-  ['Valor cochera', r => num(r.cocheraEnabled ? r.cocheraValue : 0)],
-  ['Limpieza', r => num(r.limpiezaValue ?? null)],
-  ['Servicio check-in/out', r => num(r.servicioValue ?? null)],
-  ['Cargos (limpieza y servicio)', r => num(r.cargos)],
+  ['Valor mascotas', (r, c) => num(r.mascotasEnabled ? c.d.mascotasValue : 0)],
+  ['Cochera', (r, c) => (r.cocheraEnabled ? c.cochera(r.cocheraId) || 'Sí' : 'No')],
+  ['Valor cochera', (r, c) => num(r.cocheraEnabled ? c.d.cocheraValue : 0)],
+  ['Limpieza', (_r, c) => num(c.d.limpiezaValue)],
+  ['Servicio check-in/out', (_r, c) => num(c.d.servicioValue)],
+  ['Cargos (limpieza y servicio)', (_r, c) => num(c.d.cargos)],
   ['Modo del importe', r => importeModoText(r)],
-  ['Importe ingresado (bruto)', r => num(r.importeTotal ?? null)],
-  ['Total BRUTO (antes del descuento)', r => num(bookingTotals(r).bruto)],
+  ['Importe ingresado (bruto)', (_r, c) => num(c.d.importeTotal)],
+  ['Total BRUTO (antes del descuento)', (_r, c) => num(c.d.bruto)],
   ['Descuento %', r => num(r.descuento || 0)],
-  ['Descuento sobre noches', r => num(bookingTotals(r).descuento)],
-  ['Total NETO (con descuento)', r => num(bookingTotals(r).neto)],
-  ['Total a pagar', r => num(bookingTotals(r).pagar)],
+  ['Descuento sobre noches', (_r, c) => num(c.d.descuento)],
+  ['Total NETO (con descuento)', (_r, c) => num(c.d.neto)],
+  ['Total a pagar', (_r, c) => num(c.d.pagar)],
+  ['Total a pagar (USD, base)', (_r, c) => num(c.usd?.pagar ?? null)],
   ['Seña %', r => (r.senaException ? '' : num(r.senaPct))],
-  ['Valor de la seña', r => (r.senaException ? '' : num(r.senaValue))],
+  ['Valor de la seña', (r, c) => (r.senaException ? '' : num(c.d.senaValue))],
   ['Sin seña (excepción)', r => yesNo(r.senaException)],
-  ['Seña recibida', r => num(receivedOf(r))],
-  ['Restante', r => num(r.restante)],
-  ['Garantía reembolsable', r => num(r.garantia ?? 0)],
+  ['Seña recibida', (_r, c) => num(c.d.recibida)],
+  ['Seña recibida (USD, base)', (_r, c) => num(c.usd?.recibida ?? null)],
+  ['Seña recibida: moneda en que se recibió', r => (senaReceivedAsEntered(r).moneda === 'ARS' ? 'Pesos' : 'Dólares')],
+  ['Seña recibida: importe en esa moneda', r => num(senaReceivedAsEntered(r).amount)],
+  ['Seña recibida: cotización con que se pasó a USD', r => num(r.senaRecibidaCotizacion ?? null)],
+  ['Restante', (_r, c) => num(c.d.restante)],
+  ['Garantía reembolsable', (_r, c) => num(c.d.garantia)],
   ['Tipo de cambio de la conversión (ARS por USD)', r => num(r.exchangeRate ?? null)],
   ['Criterio de la conversión', r => r.exchangeRateBasis || ''],
   ['Horario check-in registrado', r => r.checkInTime || ''],
@@ -125,9 +143,13 @@ const cell = (v: string | number) => {
   return /[";]/.test(s) || s !== s.trim() ? `"${s.replaceAll('"', '""')}"` : s
 }
 
-export function reservationsCsv(rows: Reservation[], cocheraName: (id: string) => string): string {
+/** liveRate: cotización de hoy (las reservas en pesos se pasan a pesos con ella). */
+export function reservationsCsv(rows: Reservation[], cocheraName: (id: string) => string, liveRate: number | null = null): string {
   const sorted = [...rows].sort((a, b) => (a.checkInDate || '').localeCompare(b.checkInDate || '') || a.id - b.id)
-  const lines = [COLUMNS.map(([h]) => h), ...sorted.map(r => COLUMNS.map(([, get]) => get(r, cocheraName)))]
+  const lines = [COLUMNS.map(([h]) => h), ...sorted.map(r => {
+    const ctx: RowCtx = { cochera: cocheraName, d: bookingDisplay(r, liveRate), usd: bookingUsd(r, liveRate) }
+    return COLUMNS.map(([, get]) => get(r, ctx))
+  })]
   return '﻿' + lines.map(l => l.map(cell).join(';')).join('\r\n')
 }
 

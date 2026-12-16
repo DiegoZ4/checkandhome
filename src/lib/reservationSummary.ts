@@ -1,7 +1,7 @@
 // Texto de la reserva para copiar al portapapeles y mandarle al huésped (botón
 // "Copiar datos de la reserva" en el detalle). Para cambiar el texto, editar acá.
 
-import { bookingTotals, getChannelName, type Reservation } from './reservations'
+import { bookingDisplay, formatAmount, getChannelName, type Reservation } from './reservations'
 import type { Property } from './properties'
 
 // Adicionales por check-in/out fuera de horario (texto fijo de la plantilla).
@@ -9,9 +9,6 @@ const EXTRA_EARLY_LATE = '$15.000' // entre las 6 y las 8 hs o entre las 20 y la
 const EXTRA_NIGHT = '$30.000' // entre las 23 y las 6 hs
 
 const money = (v: number) => v.toLocaleString('es-AR', { maximumFractionDigits: 2 })
-
-/** Importe en la moneda de la reserva: PESOS -> "$", dólar -> "US$". */
-const reservationAmount = (r: Reservation, v: number) => `${r.currency === 'PESOS' ? '$' : 'US$'}${money(v)}`
 
 /** Depósito del alojamiento: se carga siempre en USD. */
 const propertyAmount = (_p: Property, v: number) => `US$${money(v)}`
@@ -24,7 +21,13 @@ const hour = (t: string) => (t.endsWith(':00') ? String(Number(t.slice(0, 2))) :
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
-export function buildReservationSummary(r: Reservation, property?: Property): string {
+/**
+ * liveRate: cotización de hoy. Las reservas en pesos tienen la base en dólares: los importes en
+ * pesos se calculan con esa cotización (cambian con el dólar).
+ */
+export function buildReservationSummary(r: Reservation, property?: Property, liveRate: number | null = null): string {
+  // Importes en la moneda de la reserva: PESOS -> "$", dólar -> "US$".
+  const d = bookingDisplay(r, liveRate)
   const upper = (s: string) => s.trim().toUpperCase()
   const pets = r.mascotasEnabled
     ? `con ${r.mascotasQty > 1 ? plural(r.mascotasQty, 'mascota', 'mascotas') : 'mascota'}`
@@ -65,11 +68,11 @@ export function buildReservationSummary(r: Reservation, property?: Property): st
     `Entre las 6 y las 8 hs o entre las 20 y las 23 hs: ${EXTRA_EARLY_LATE}.`,
     `Entre las 23 y las 6 hs: ${EXTRA_NIGHT}.`,
     '',
-    `Total de la reserva: ${reservationAmount(r, bookingTotals(r).pagar)}`,
+    `Total de la reserva: ${formatAmount(d, d.pagar)}`,
     '',
-    `Seña: ${r.senaValue > 0 ? reservationAmount(r, r.senaValue) : 'no corresponde'}`,
+    `Seña: ${d.senaValue > 0 ? formatAmount(d, d.senaValue) : 'no corresponde'}`,
     '',
-    `Restarían ${reservationAmount(r, r.restante)} en EFECTIVO a pagar al llegar. El pago con transferencia tendría un recargo del 10%. Precios sujetos a impuestos.`,
+    `Restarían ${formatAmount(d, d.restante)} en EFECTIVO a pagar al llegar. El pago con transferencia tendría un recargo del 10%. Precios sujetos a impuestos.`,
     '',
     `${lugar} incluye ropa de cama, no toallas.`,
     '',

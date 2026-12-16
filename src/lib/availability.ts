@@ -5,11 +5,13 @@
 // Reglas:
 // - Noches: desde la de entrada hasta la anterior a la salida (10 al 15 de enero = 5 noches;
 //   el 15 puede entrar otro huésped).
-// - Una noche está ocupada si hay una reserva CONFIRMADA del departamento o si la oficina
-//   la cerró en el calendario (Cerrado / Cerrado 24hs: uso de dueños, arreglos, etc.).
-//   Para ofrecer la estadía, todas las noches tienen que estar libres.
-// - Las reservas PENDIENTES no ocupan noches: sólo se informa cuántas se superponen
-//   (las vencidas no se cuentan).
+// - Estados que impiden reservar (ocupan la noche): reserva CONFIRMADA, reserva PENDIENTE DE DNI
+//   (vigente) y bloqueo de la Oficina en el calendario (Cerrado / Cerrado 24hs: dueños,
+//   arreglos, etc.). Si coinciden varios, gana el más fuerte: confirmada > pendiente de DNI >
+//   bloqueo. Para ofrecer la estadía, todas las noches tienen que estar libres.
+// - PENDIENTE DE SEÑA (o pendiente sin tipo, anteriores a ese dato): la noche sigue libre; se
+//   permite reservar con advertencia. CANCELADA y pendientes vencidas no cuentan.
+//   Misma regla en el formulario de reserva (findOverlaps) y en el servidor (checkAvailability).
 // - Precios base en USD: la tarifa de cada noche es la cargada en el calendario, con los
 //   planes de tarifa de esa noche aplicados (variación, fin de semana, descuentos por
 //   duración y proximidad; ver ratePlans.ts).
@@ -23,7 +25,7 @@
 
 import { addDays, dateKey, getEntry, getEntryStatus, type RatePlan, type RatesMap } from './rates'
 import { daysUntil, minNightsIssue, minNightsRule, planNightPrice, plansOf } from './ratePlans'
-import { isPendingExpired, type Reservation } from './reservations'
+import { isBlockingPending, isPendingExpired, type Reservation } from './reservations'
 import type { Property } from './properties'
 import type { ChargeCategory, PetCharge } from './chargeCategories'
 
@@ -50,7 +52,7 @@ export interface StayRequest {
   garage?: boolean
 }
 
-export type NightIssue = 'reservada' | 'bloqueada'
+export type NightIssue = 'reservada' | 'pendiente_dni' | 'bloqueada'
 
 export interface StayQuote {
   nights: string[] // fechas de cada noche
@@ -59,7 +61,11 @@ export interface StayQuote {
   // Disponibilidad
   available: boolean // todas las noches libres
   occupied: { date: string; reason: NightIssue }[]
-  pendingCount: number // reservas pendientes que se superponen (no ocupan)
+  /** Lo único que impide la estadía es una reserva pendiente de DNI (se muestra «No disponible»). */
+  onlyPendingDni: boolean
+  pendingCount: number // reservas pendientes vigentes que se superponen (de seña, de DNI o sin tipo)
+  /** Las mismas, por tipo: de seña, de DNI y sin tipo (pendientes anteriores a ese dato). */
+  pendingByKind: Record<PendingKind, number>
   fitsGuests: boolean // adultos + menores <= capacidad
   acceptsPets: boolean // pide mascotas y el depto las acepta (o no pide)
 
@@ -118,33 +124,68 @@ export type NightState = 'libre' | NightIssue
 export interface NightInfo {
   state: NightState
   price: number | null // tarifa del calendario (USD), null si no hay
-  reservation?: Reservation // la confirmada que ocupa la noche
+  reservation?: Reservation // la confirmada o pendiente de DNI que ocupa la noche
 }
 
 /**
- * Estado de una noche de un departamento (la regla de toda la app): ocupada por una
- * reserva CONFIRMADA, bloqueada por la oficina (Cerrado / Cerrado 24hs) o libre.
- * Las pendientes no ocupan. `confirmed` permite pasar ya filtradas las confirmadas
- * del departamento cuando se consultan muchas noches.
+ * Estado de una noche de un departamento (la regla de toda la app): ocupada por una reserva
+ * CONFIRMADA, ocupada por una PENDIENTE DE DNI, bloqueada por la oficina (Cerrado / Cerrado
+ * 24hs) o libre, en ese orden de prioridad. Las pendientes de seña no ocupan. `blocking`
+ * permite pasar ya filtradas las reservas que ocupan (blockingOf) cuando se consultan muchas noches.
  */
 export function nightInfo(
   property: Pick<Property, 'id'>,
   date: string,
   data: Pick<AvailabilityData, 'rates' | 'reservations'>,
-  confirmed: Reservation[] = confirmedOf(property, data.reservations),
+  blocking: Reservation[] = blockingOf(property, data.reservations),
 ): NightInfo {
   const entry = getEntry(data.rates, String(property.id), date)
   const price = entry && entry.price > 0 ? entry.price : null
-  const reservation = confirmed.find(r => r.checkInDate <= date && date < r.checkOutDate)
-  if (reservation) return { state: 'reservada', price, reservation }
+  const here = blocking.filter(r => r.checkInDate <= date && date < r.checkOutDate)
+  const confirmed = here.find(r => r.status === 'CONFIRMADA')
+  if (confirmed) return { state: 'reservada', price, reservation: confirmed }
+  if (here.length) return { state: 'pendiente_dni', price, reservation: here[0] }
   if (entry && getEntryStatus(entry) !== 'abierto') return { state: 'bloqueada', price }
   return { state: 'libre', price }
 }
 
-/** Reservas confirmadas de un departamento (las que ocupan noches). */
-export function confirmedOf(property: Pick<Property, 'id'>, reservations: Reservation[]): Reservation[] {
+/**
+ * ¿La reserva ocupa sus noches (impide otra reserva en esas fechas)? Confirmada, o pendiente de
+ * DNI vigente. Pendiente de seña / sin tipo, vencidas y canceladas no ocupan.
+ */
+export function blocksNights(r: Pick<Reservation, 'status' | 'pendienteDe' | 'pendingExpiresAt' | 'pendingNoExpiry'>, now: Date = new Date()): boolean {
+  return r.status === 'CONFIRMADA' || isBlockingPending(r, now)
+}
+
+/** Reservas de un departamento que ocupan noches (confirmadas y pendientes de DNI vigentes). */
+export function blockingOf(property: Pick<Property, 'id'>, reservations: Reservation[]): Reservation[] {
   const pid = String(property.id)
-  return reservations.filter(r => r.status === 'CONFIRMADA' && String(r.propertyId) === pid)
+  return reservations.filter(r => String(r.propertyId) === pid && blocksNights(r))
+}
+
+/**
+ * Reservas pendientes vigentes (no vencidas) de un departamento, de cualquier tipo. Las de
+ * DNI además ocupan noches (blockingOf); las de seña sólo se marcan y se avisan.
+ */
+export function pendingOf(property: Pick<Property, 'id'>, reservations: Reservation[]): Reservation[] {
+  const pid = String(property.id)
+  return reservations.filter(r => r.status === 'PENDIENTE' && !isPendingExpired(r) && String(r.propertyId) === pid)
+}
+
+/** Tipo de pendiente: de seña, de DNI o sin especificar (pendientes anteriores a ese dato). */
+export type PendingKind = 'SENA' | 'DNI' | 'OTRA'
+export const pendingKindOf = (r: Pick<Reservation, 'pendienteDe'>): PendingKind =>
+  r.pendienteDe === 'DNI' ? 'DNI' : r.pendienteDe === 'SENA' ? 'SENA' : 'OTRA'
+
+/**
+ * Estado de la estadía consultada según las reservas pendientes en esas fechas (vista Tarjetas
+ * y detalle): con una pendiente de DNI no se permite una nueva reserva (ocupa las noches); con
+ * una de seña (o sin tipo) se permite, con aviso. Si hay de los dos tipos, gana DNI.
+ */
+export type PendingStatus = 'DNI' | 'SENA' | 'LIBRE'
+export function pendingStatusOf(q: Pick<StayQuote, 'pendingByKind'>): PendingStatus {
+  if (q.pendingByKind.DNI > 0) return 'DNI'
+  return q.pendingByKind.SENA + q.pendingByKind.OTRA > 0 ? 'SENA' : 'LIBRE'
 }
 
 export function quoteStay(property: Property, req: StayRequest, data: AvailabilityData): StayQuote {
@@ -154,7 +195,7 @@ export function quoteStay(property: Property, req: StayRequest, data: Availabili
 
   // ---- Disponibilidad por noche ----
   const occupied: StayQuote['occupied'] = []
-  const confirmed = confirmedOf(property, data.reservations)
+  const blocking = blockingOf(property, data.reservations)
   const nightly: StayQuote['nightly'] = []
   const missingRates: string[] = []
   let lodging = 0
@@ -165,7 +206,7 @@ export function quoteStay(property: Property, req: StayRequest, data: Availabili
   const planCtx = { nightCount, daysUntilCheckIn: daysUntil(req.checkIn, dateKey(new Date())) }
   const effects = new Set<string>()
   nights.forEach((date, i) => {
-    const { state, price: basePrice } = nightInfo(property, date, data, confirmed)
+    const { state, price: basePrice } = nightInfo(property, date, data, blocking)
     if (state !== 'libre') occupied.push({ date, reason: state })
     let price = basePrice
     if (basePrice !== null && byNight[i].plans.length) {
@@ -178,10 +219,11 @@ export function quoteStay(property: Property, req: StayRequest, data: Availabili
     else lodging += price
   })
   const minIssue = minNightsIssue(nightCount, rule)
-  const pendingCount = data.reservations.filter(
-    r => r.status === 'PENDIENTE' && !isPendingExpired(r) && String(r.propertyId) === pid &&
-      overlaps(req.checkIn, req.checkOut, r.checkInDate, r.checkOutDate),
-  ).length
+  const pendingInStay = pendingOf(property, data.reservations)
+    .filter(r => overlaps(req.checkIn, req.checkOut, r.checkInDate, r.checkOutDate))
+  const pendingCount = pendingInStay.length
+  const pendingByKind: Record<PendingKind, number> = { SENA: 0, DNI: 0, OTRA: 0 }
+  pendingInStay.forEach(r => { pendingByKind[pendingKindOf(r)]++ })
 
   // ---- Capacidad ----
   const guests = (req.adults ?? 1) + (req.minors ?? 0)
@@ -228,7 +270,9 @@ export function quoteStay(property: Property, req: StayRequest, data: Availabili
     nightCount,
     available,
     occupied,
+    onlyPendingDni: occupied.length > 0 && occupied.every(o => o.reason === 'pendiente_dni'),
     pendingCount,
+    pendingByKind,
     fitsGuests,
     acceptsPets,
     minNights: rule.minNights,

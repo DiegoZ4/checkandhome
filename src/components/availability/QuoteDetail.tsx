@@ -9,7 +9,9 @@ import { copyText } from '@/lib/reservationSummary'
 import { saveQuoteHandoff } from '@/lib/quoteHandoff'
 import { canCurrent } from '@/lib/permissions'
 import { AMENITIES, type Property } from '@/lib/properties'
-import { formatUnit, quoteStay, type AvailabilityData, type StayRequest, type Unit } from '@/lib/availability'
+import { formatUnit, pendingKindOf, pendingOf, quoteStay, type AvailabilityData, type NightIssue, type StayRequest, type Unit } from '@/lib/availability'
+import { PENDING_DNI_BLOCKED, PENDING_SENA_WARNING, SENA_PCT_DEFAULT, type Reservation } from '@/lib/reservations'
+import ConfirmDialog from '@/components/ConfirmDialog'
 import UnitToggle from './UnitToggle'
 
 const longDate = (d: string) => {
@@ -17,6 +19,13 @@ const longDate = (d: string) => {
   return new Date(y, m - 1, day).toLocaleDateString('es-AR', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
 }
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+const shortDate = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`
+const REASON: Record<NightIssue, string> = {
+  reservada: 'ocupada por una reserva confirmada',
+  pendiente_dni: 'ocupada por una reserva pendiente de DNI',
+  bloqueada: 'bloqueada por la oficina',
+}
+const guestOf = (r: Reservation) => `${r.firstName} ${r.lastName}`.trim() || `Reserva #${r.id}`
 
 function Row({ label, value, strong = false, hint }: { label: string; value: string; strong?: boolean; hint?: string }) {
   return (
@@ -64,7 +73,7 @@ export default function QuoteDetail({ property: p, request, data, unit, onUnit, 
   const [viewer, setViewer] = useState<number | null>(null) // foto ampliada (índice)
 
   // Seña y copia de la cotización. La seña elegida se usará también al pasar al formulario.
-  const [senaPct, setSenaPct] = useState<SenaPct>(initial?.senaPct ?? 10)
+  const [senaPct, setSenaPct] = useState<SenaPct>(initial?.senaPct ?? SENA_PCT_DEFAULT)
   const [copied, setCopied] = useState<'idle' | 'ok' | 'error'>('idle')
   const canQuote = q.available && q.meetsMinNights && q.missingRates.length === 0 && !q.needsRate
   const copyQuote = async () => {
@@ -77,13 +86,20 @@ export default function QuoteDetail({ property: p, request, data, unit, onUnit, 
   // No ocupa las fechas hasta que se guarde la reserva.
   const router = useRouter()
   const [canBook] = useState(() => canCurrent('bookings.edit'))
-  const bookBlocked = !q.available ? 'El departamento no está libre toda la estadía.'
+  // Prioridad: lo que impide reservar (pendiente de DNI, confirmada, bloqueo) antes que el aviso de seña.
+  const bookBlocked = q.onlyPendingDni ? PENDING_DNI_BLOCKED
+    : !q.available ? 'El departamento no está libre toda la estadía.'
     : !q.meetsMinNights ? q.minNightsIssue
     : q.missingRates.length ? 'Faltan tarifas en el calendario.'
       : q.needsRate ? 'Falta la cotización del dólar.'
         : !q.fitsGuests ? 'Supera la capacidad del departamento.'
           : !q.acceptsPets ? 'El departamento no admite esas mascotas.'
             : ''
+  // Pendientes de seña (o sin tipo) en esas fechas: permiten reservar, con advertencia antes.
+  const senaPending = pendingOf(p, data.reservations).filter(r =>
+    pendingKindOf(r) !== 'DNI' && r.checkInDate < request.checkOut && request.checkIn < r.checkOutDate)
+  const [askSena, setAskSena] = useState(false)
+  const onReserve = () => (senaPending.length ? setAskSena(true) : book())
   const book = () => {
     const ars = unit === 'ARS' && !!rate
     saveQuoteHandoff({
@@ -109,6 +125,7 @@ export default function QuoteDetail({ property: p, request, data, unit, onUnit, 
       },
       senaPct,
       senaAmount: senaAmount(quotedTotal(q), senaPct, ars ? rate : null),
+      pendingSenaAccepted: senaPending.map(r => r.id),
     })
     router.push('/bookings/new?cotizacion=1')
   }
@@ -185,7 +202,16 @@ export default function QuoteDetail({ property: p, request, data, unit, onUnit, 
             {pets > 0 ? ` · ${plural(pets, 'mascota', 'mascotas')}` : ''}
           </p>
 
-          {!q.available ? (
+          {q.onlyPendingDni ? (
+            // Pendiente de DNI en esas fechas: ocupa las noches, no se cotiza ni se puede reservar.
+            <div data-blocked="dni" className="mt-3 rounded-md border border-orange-200 bg-orange-50 p-3 text-sm text-orange-900">
+              <p className="font-semibold">No disponible</p>
+              <p className="mt-1">{PENDING_DNI_BLOCKED}</p>
+              <ul className="mt-1 list-disc pl-5 text-xs">
+                {q.occupied.map(o => <li key={o.date}>{longDate(o.date)}: {REASON[o.reason]}</li>)}
+              </ul>
+            </div>
+          ) : !q.available ? (
             // Disponibilidad parcial: no se cotiza ni se puede reservar ese período.
             <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
               <p className="font-semibold">
@@ -193,7 +219,7 @@ export default function QuoteDetail({ property: p, request, data, unit, onUnit, 
               </p>
               <ul className="mt-1 list-disc pl-5 text-xs">
                 {q.occupied.map(o => (
-                  <li key={o.date}>{longDate(o.date)}: {o.reason === 'reservada' ? 'ocupada por una reserva confirmada' : 'bloqueada por la oficina'}</li>
+                  <li key={o.date}>{longDate(o.date)}: {REASON[o.reason]}</li>
                 ))}
               </ul>
               <p className="mt-2 text-xs">
@@ -314,20 +340,43 @@ export default function QuoteDetail({ property: p, request, data, unit, onUnit, 
             <>
               <button
                 type="button"
-                onClick={book}
+                onClick={onReserve}
                 disabled={!!bookBlocked}
                 title={bookBlocked || undefined}
                 className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <CalendarPlus className="h-4 w-4" /> Reservar
               </button>
-              {bookBlocked && <p className="mt-1 text-xs text-gray-500">No se puede reservar: {bookBlocked.charAt(0).toLowerCase() + bookBlocked.slice(1)}</p>}
+              {bookBlocked && (q.onlyPendingDni
+                ? <p className="mt-1 text-xs font-medium text-orange-800">{PENDING_DNI_BLOCKED}</p>
+                : <p className="mt-1 text-xs text-gray-500">No se puede reservar: {bookBlocked.charAt(0).toLowerCase() + bookBlocked.slice(1)}</p>)}
             </>
           )}
           {q.pendingCount > 0 && (
-            <p className="mt-2 text-xs text-amber-700">
-              {plural(q.pendingCount, 'reserva pendiente', 'reservas pendientes')} en esas fechas (no ocupan las noches hasta confirmarse).
+            <p className={`mt-2 text-xs ${q.pendingByKind.DNI > 0 ? 'text-orange-800' : 'text-amber-700'}`}>
+              {plural(q.pendingCount, 'reserva pendiente', 'reservas pendientes')} en esas fechas
+              {' '}({[
+                q.pendingByKind.SENA && `${q.pendingByKind.SENA} de seña`,
+                q.pendingByKind.DNI && `${q.pendingByKind.DNI} de DNI`,
+                q.pendingByKind.OTRA && `${q.pendingByKind.OTRA} sin tipo`,
+              ].filter(Boolean).join(', ')})
+              {q.pendingByKind.DNI > 0 ? ': con una pendiente de DNI no se permite una nueva reserva.' : ': permite reservar, con aviso.'}
             </p>
+          )}
+          {askSena && (
+            <ConfirmDialog
+              title={PENDING_SENA_WARNING}
+              confirmLabel="Reservar igualmente"
+              onCancel={() => setAskSena(false)}
+              onConfirm={() => { setAskSena(false); book() }}
+            >
+              <ul className="list-disc pl-5">
+                {senaPending.map(r => (
+                  <li key={r.id}>{guestOf(r)} · {shortDate(r.checkInDate)} al {shortDate(r.checkOutDate)}</li>
+                ))}
+              </ul>
+              <p className="mt-2 text-xs text-gray-500">La pendiente de seña no ocupa las noches hasta que se confirme.</p>
+            </ConfirmDialog>
           )}
         </section>
       </div>

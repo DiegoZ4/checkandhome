@@ -116,6 +116,8 @@ export const DOC_TYPES = [
 
 // Seña: porcentaje del total de la reserva (predeterminado 20%)
 export const SENA_OPTIONS = [10, 20] as const
+/** Porcentaje de seña predeterminado en toda la app (formulario, cotización e importación). */
+export const SENA_PCT_DEFAULT = 20
 
 export interface Reservation {
   id: number
@@ -156,7 +158,13 @@ export interface Reservation {
   observaciones: string
 
   // Valor de la reserva
+  // Moneda en que se muestra la reserva. La base es siempre el dólar: con montosEnUsd todos los
+  // importes están en USD y, en pesos, se muestran con la cotización del día (USD 100 a $1.600 =
+  // $160.000; mañana a $1.700 = $170.000). Ver bookingUsd / bookingDisplay.
   currency: string
+  // true = importes guardados en USD (reservas desde el 16/12/2026). Las anteriores en pesos
+  // tienen los importes en pesos: se pasan a USD con su exchangeRate (ver bookingUsd).
+  montosEnUsd?: boolean
   channel: string
   condition: string
   nights: number
@@ -189,6 +197,12 @@ export interface Reservation {
   // Dinero efectivamente recibido. Restante = Total BRUTO - senaRecibida.
   // Reservas viejas: no lo tienen (ver receivedOf).
   senaRecibida?: number
+  // Moneda en que se recibió la seña (casi siempre pesos), el importe en esa moneda y la
+  // cotización con que se pasó a USD el día que se cargó (senaRecibida queda en USD: lo recibido
+  // en pesos cancela esos dólares). Reservas viejas: no lo tienen (la seña está en su moneda).
+  senaRecibidaMoneda?: SenaMoneda | null
+  senaRecibidaMonto?: number | null
+  senaRecibidaCotizacion?: number | null
   restante: number
 
   // Depósito de garantía reembolsable: aparte, no suma al total.
@@ -258,6 +272,21 @@ export function roundUp(value: number, base: number): number {
   return Math.ceil(value / base) * base
 }
 
+/** Moneda en que se recibe la seña: pesos (por defecto) o dólares. */
+export type SenaMoneda = 'ARS' | 'USD'
+export const SENA_MONEDA_DEFAULT: SenaMoneda = 'ARS'
+
+/** Moneda (pesos / dólares) de los importes de la reserva. */
+export const monedaOf = (currency: string): SenaMoneda => (currency === 'PESOS' ? 'ARS' : 'USD')
+
+/** Seña recibida tal como se ingresó (moneda e importe). Reservas viejas: en la moneda de la reserva. */
+export function senaReceivedAsEntered(
+  r: Pick<Reservation, 'currency' | 'senaRecibida' | 'senaRecibidaMoneda' | 'senaRecibidaMonto' | 'totalBruto' | 'totalPagar' | 'restante'>,
+): { moneda: SenaMoneda; amount: number } {
+  if (r.senaRecibidaMoneda && r.senaRecibidaMonto != null) return { moneda: r.senaRecibidaMoneda, amount: r.senaRecibidaMonto }
+  return { moneda: monedaOf(r.currency), amount: receivedOf(r) }
+}
+
 /** Dinero recibido de la reserva. Las viejas no lo guardaban: se deduce de su restante. */
 export function receivedOf(r: Pick<Reservation, 'senaRecibida' | 'totalBruto' | 'totalPagar' | 'restante'>): number {
   return r.senaRecibida ?? Math.max(0, (r.totalPagar ?? r.totalBruto ?? 0) - (r.restante || 0))
@@ -280,12 +309,218 @@ export function bookingTotals(
   return { bruto: r2(pagar + descuento), descuento, neto: pagar, pagar }
 }
 
+const r4 = (v: number) => Math.round(v * 10000) / 10000
+
+/** Importes de una reserva en dólares (la base). */
+export interface UsdBooking {
+  valorNoches: number
+  cargos: number
+  limpiezaValue: number | null
+  servicioValue: number | null
+  mascotasValue: number
+  cocheraValue: number
+  garantia: number
+  bruto: number
+  descuento: number
+  neto: number
+  pagar: number
+  senaValue: number
+  recibida: number
+  importeTotal: number | null
+}
+
+/**
+ * Importes en USD de una reserva guardada. Las que ya están en dólares (montosEnUsd o moneda
+ * dólar) se devuelven tal cual; las viejas en pesos se dividen por su cotización registrada
+ * (exchangeRate) o, si no tienen, por fallbackRate (la de hoy). null = en pesos sin cotización.
+ */
+export function bookingUsd(r: Reservation, fallbackRate?: number | null): UsdBooking | null {
+  const t = bookingTotals(r)
+  const legacyPesos = r.currency === 'PESOS' && !r.montosEnUsd
+  const rate = legacyPesos ? (r.exchangeRate || fallbackRate || null) : 1
+  if (!rate || rate <= 0) return null
+  const u = (v: number | null | undefined) => (v == null ? null : legacyPesos ? r4(v / rate) : v)
+  return {
+    valorNoches: u(r.valorNoches) ?? 0,
+    cargos: u(r.cargos) ?? 0,
+    limpiezaValue: u(r.limpiezaValue),
+    servicioValue: u(r.servicioValue),
+    mascotasValue: r.mascotasEnabled ? u(r.mascotasValue) ?? 0 : 0,
+    cocheraValue: r.cocheraEnabled ? u(r.cocheraValue) ?? 0 : 0,
+    garantia: u(r.garantia) ?? 0,
+    bruto: u(t.bruto) ?? 0,
+    descuento: u(t.descuento) ?? 0,
+    neto: u(t.neto) ?? 0,
+    pagar: u(t.pagar) ?? 0,
+    senaValue: r.senaException ? 0 : u(r.senaValue) ?? 0,
+    recibida: u(receivedOf(r)) ?? 0,
+    importeTotal: u(r.importeTotal),
+  }
+}
+
+/** Importes listos para mostrar en la moneda de la reserva (pesos: enteros; dólares: 2 decimales). */
+export interface DisplayAmounts {
+  symbol: '$' | 'US$'
+  /** Cotización con que se pasaron a pesos (null = en dólares). */
+  rate: number | null
+  valorNoches: number
+  /** Valor noches después del descuento. */
+  nochesNetas: number
+  limpiezaValue: number | null
+  servicioValue: number | null
+  cargos: number
+  /** Mascotas incluidas en el BRUTO (Directa, Airbnb…) y extra aparte (Booking). */
+  mascotasIncluidas: number
+  mascotasExtra: number
+  mascotasValue: number
+  cocheraValue: number
+  garantia: number
+  bruto: number
+  descuento: number
+  neto: number
+  pagar: number
+  senaValue: number
+  recibida: number
+  restante: number
+  importeTotal: number | null
+}
+
+/**
+ * Importes en USD → moneda de la reserva. En pesos, con la cotización dada (la del día): cada
+ * línea se redondea al peso y las noches absorben el redondeo, así el desglose suma justo.
+ * La seña en pesos es el % del total a pagar en pesos, redondeado hacia arriba a $1.000
+ * (senaPct null = la seña guardada, convertida). null = en pesos sin cotización.
+ */
+export function displayAmounts(
+  u: UsdBooking,
+  opts: { pesos: boolean; rate: number | null; senaPct: number | null; senaException: boolean },
+): DisplayAmounts | null {
+  const { pesos, rate } = opts
+  if (pesos && (!rate || rate <= 0)) return null
+  const c = pesos ? (v: number) => Math.round(v * rate!) : (v: number) => Math.round(v * 100) / 100
+  const cn = (v: number | null) => (v == null ? null : c(v))
+  const r2 = (v: number) => Math.round(v * 100) / 100
+  const limpiezaValue = cn(u.limpiezaValue)
+  const servicioValue = cn(u.servicioValue)
+  const cargos = limpiezaValue != null && servicioValue != null ? r2(limpiezaValue + servicioValue) : c(u.cargos)
+  const mascotasValue = c(u.mascotasValue)
+  // Mascotas dentro del BRUTO = lo que el BRUTO tiene además de noches y cargos.
+  const incluidasUsd = Math.max(0, u.bruto - u.valorNoches - u.cargos)
+  const mascotasIncluidas = incluidasUsd > 0.005 ? c(incluidasUsd) : 0
+  const bruto = c(u.bruto)
+  const valorNoches = r2(bruto - cargos - mascotasIncluidas)
+  const descuento = c(u.descuento)
+  const neto = r2(bruto - descuento)
+  const extraUsd = Math.max(0, u.pagar - u.neto)
+  const mascotasExtra = extraUsd > 0.005 ? c(extraUsd) : 0
+  const pagar = r2(neto + mascotasExtra)
+  const senaValue = opts.senaException ? 0
+    : opts.senaPct != null && opts.senaPct > 0
+      ? roundUp((pagar * opts.senaPct) / 100, pesos ? 1000 : 10)
+      : c(u.senaValue)
+  const recibida = c(u.recibida)
+  return {
+    symbol: pesos ? '$' : 'US$',
+    rate: pesos ? rate : null,
+    valorNoches,
+    nochesNetas: r2(valorNoches - descuento),
+    limpiezaValue,
+    servicioValue,
+    cargos,
+    mascotasIncluidas,
+    mascotasExtra,
+    mascotasValue,
+    cocheraValue: c(u.cocheraValue),
+    garantia: c(u.garantia),
+    bruto,
+    descuento,
+    neto,
+    pagar,
+    senaValue,
+    recibida,
+    restante: r2(Math.max(0, pagar - recibida)),
+    importeTotal: cn(u.importeTotal),
+  }
+}
+
+/**
+ * Importes de una reserva guardada para mostrar (listado, detalle, CSV, resumen). En pesos, con
+ * la cotización de hoy (liveRate; si todavía no se cargó, la registrada en la reserva). Las
+ * reservas viejas en pesos sin cotización se muestran con sus importes en pesos, tal cual.
+ */
+export function bookingDisplay(r: Reservation, liveRate: number | null): DisplayAmounts {
+  const pesos = r.currency === 'PESOS'
+  const rate = pesos ? liveRate || r.exchangeRate || null : null
+  const u = bookingUsd(r, liveRate)
+  // Seña de reservas nuevas: % del total en la moneda en que se muestra. Viejas: la guardada.
+  const senaPct = r.montosEnUsd ? r.senaPct : null
+  const shown = u && displayAmounts(u, { pesos, rate, senaPct, senaException: !!r.senaException })
+  if (shown) return shown
+  // En pesos sin ninguna cotización: los importes guardados (en pesos), sin convertir.
+  const raw = bookingUsd({ ...r, currency: 'USD_OFICIAL' })!
+  return { ...displayAmounts(raw, { pesos: false, rate: null, senaPct: null, senaException: !!r.senaException })!, symbol: '$' }
+}
+
+/**
+ * Reserva con los importes en USD (la base) y montosEnUsd. En pesos, se dividen por usdArs y se
+ * registra esa cotización. null = en pesos sin cotización. (Importación de reservas.)
+ */
+export function withUsdAmounts(r: Reservation, usdArs: number | null): Reservation | null {
+  if (r.montosEnUsd) return r
+  if (r.currency !== 'PESOS') return { ...r, montosEnUsd: true }
+  if (!usdArs || usdArs <= 0) return null
+  const u = (v: number) => r4(v / usdArs)
+  const un = <T extends number | null | undefined>(v: T): T => (v == null ? v : u(v as number)) as T
+  return {
+    ...r,
+    montosEnUsd: true,
+    valorNoches: u(r.valorNoches),
+    mascotasValue: u(r.mascotasValue),
+    cocheraValue: u(r.cocheraValue),
+    cargos: u(r.cargos),
+    limpiezaValue: un(r.limpiezaValue),
+    servicioValue: un(r.servicioValue),
+    totalBruto: u(r.totalBruto),
+    totalNeto: u(r.totalNeto),
+    totalPagar: un(r.totalPagar),
+    senaValue: u(r.senaValue),
+    senaRecibida: un(r.senaRecibida),
+    restante: u(r.restante),
+    garantia: un(r.garantia),
+    importeTotal: un(r.importeTotal),
+    exchangeRate: usdArs,
+    currencyRate: usdArs,
+  }
+}
+
+/** "$160.000" / "US$100,5" */
+export const formatAmount = (d: Pick<DisplayAmounts, 'symbol'>, v: number) =>
+  `${v < 0 ? '− ' : ''}${d.symbol}${Math.abs(v).toLocaleString('es-AR')}`
+
 /** Pendiente cuyo vencimiento ya pasó (no se informa como pendiente activa). */
 export function isPendingExpired(
   r: Pick<Reservation, 'status' | 'pendingExpiresAt' | 'pendingNoExpiry'>,
   now: Date = new Date(),
 ): boolean {
   return r.status === 'PENDIENTE' && !r.pendingNoExpiry && !!r.pendingExpiresAt && new Date(r.pendingExpiresAt) <= now
+}
+
+/**
+ * Regla de disponibilidad por estado (buscador, formulario de reserva y servidor):
+ * - Libre: permite reservar.
+ * - Pendiente de seña (o sin tipo): permite reservar, con esta advertencia antes.
+ * - Pendiente de DNI (vigente), confirmada o bloqueo de Oficina: impiden reservar.
+ * - Cancelada (y pendiente vencida): libera, si no hay otro impedimento.
+ */
+export const PENDING_SENA_WARNING = 'Existe una reserva pendiente de seña para las fechas seleccionadas. ¿Desea continuar igualmente?'
+export const PENDING_DNI_BLOCKED = 'Existe una reserva pendiente de DNI para las fechas seleccionadas. No es posible realizar una nueva reserva.'
+
+/** Pendiente de DNI vigente: ocupa sus noches igual que una confirmada. */
+export function isBlockingPending(
+  r: Pick<Reservation, 'status' | 'pendienteDe' | 'pendingExpiresAt' | 'pendingNoExpiry'>,
+  now: Date = new Date(),
+): boolean {
+  return r.status === 'PENDIENTE' && r.pendienteDe === 'DNI' && !isPendingExpired(r, now)
 }
 
 /** Texto del vencimiento de una pendiente: "vence 01/12 18:00", "vencida" o '' (sin vencimiento). */
@@ -371,8 +606,11 @@ export function nightsFromCalendar(rates: RatesMap, propertyId: string, checkIn:
  * Reservas que se superponen con las fechas dadas.
  * Las fechas son YYYY-MM-DD; el día de check-out queda libre, así que una reserva puede
  * entrar el mismo día en que sale la anterior.
- * - status 'CONFIRMADA' (por defecto): las que OCUPAN las noches (bloquean la reserva).
- * - status 'PENDIENTE': las pendientes, que no ocupan; sólo se informan.
+ * - status 'CONFIRMADA' (por defecto): las confirmadas (ocupan las noches).
+ * - status 'PENDIENTE_DNI': las pendientes de DNI vigentes (también ocupan las noches).
+ * - status 'PENDIENTE_AVISO': las demás pendientes (de seña, sin tipo o vencidas): no ocupan;
+ *   se avisan antes de reservar y se cancelan si la reserva se guarda confirmada.
+ * - status 'PENDIENTE': todas las pendientes.
  * - field 'propertyId': choca en el mismo alojamiento.
  * - field 'cocheraId': choca en la misma cochera (sólo reservas con cochera activada).
  * Mismo criterio que el buscador de disponibilidad (availability.ts) y el servidor.
@@ -385,14 +623,18 @@ export function findOverlaps(
     checkIn: string
     checkOut: string
     excludeId?: number | null
-    status?: 'CONFIRMADA' | 'PENDIENTE'
+    status?: 'CONFIRMADA' | 'PENDIENTE' | 'PENDIENTE_DNI' | 'PENDIENTE_AVISO'
   },
 ): Reservation[] {
   const { field, id, checkIn, checkOut, excludeId, status = 'CONFIRMADA' } = opts
   if (!id || !checkIn || !checkOut || checkIn >= checkOut) return []
+  const matches = (r: Reservation) =>
+    status === 'PENDIENTE_DNI' ? isBlockingPending(r)
+      : status === 'PENDIENTE_AVISO' ? r.status === 'PENDIENTE' && !isBlockingPending(r)
+        : r.status === status
   return reservations.filter(r =>
     r.id !== excludeId &&
-    r.status === status &&
+    matches(r) &&
     String(r[field]) === id &&
     (field !== 'cocheraId' || r.cocheraEnabled) &&
     r.checkInDate < checkOut &&

@@ -17,6 +17,7 @@ import { stayNights, type Unit } from '@/lib/availability'
 import { NO_FILTERS, runSearch, zonesOf, type ExtraFilters, type SearchResult } from '@/lib/availabilitySearch'
 import { loadSearchState, saveSearchState, type SortKey } from '@/lib/searchState'
 import { loadQuoteHandoff } from '@/lib/quoteHandoff'
+import { DATA_UPDATED_EVENT, pullFromServer } from '@/lib/cloudSync'
 
 const amenityName = (id: string) => AMENITIES.find(a => a.id === id)?.name || id
 const SORTS: { id: SortKey; name: string }[] = [
@@ -25,10 +26,14 @@ const SORTS: { id: SortKey; name: string }[] = [
   { id: 'nightAsc', name: 'Menor promedio por noche' },
 ]
 
-/** Ordena por el cálculo de la tarjeta 02; los que no se pueden cotizar van al final. */
+/**
+ * Ordena por el cálculo de la tarjeta 02. Primero los que permiten reservar; los que tienen una
+ * pendiente de DNI (No disponible) y los que no se pueden cotizar van al final.
+ */
 function sortResults(list: SearchResult[], sort: SortKey): SearchResult[] {
   const priced = (r: SearchResult) => r.quote.missingRates.length === 0 && !r.quote.needsRate
   return [...list].sort((a, b) => {
+    if (a.quote.available !== b.quote.available) return a.quote.available ? -1 : 1
     if (priced(a) !== priced(b)) return priced(a) ? -1 : 1
     if (sort === 'totalDesc') return b.quote.stayTotal - a.quote.stayTotal
     if (sort === 'nightAsc') return a.quote.averagePerNight - b.quote.averagePerNight
@@ -90,12 +95,35 @@ export default function AvailabilitySearchPage() {
   // la cotización del dólar con que se armó la cotización.
   const [handoff] = useState(loadQuoteHandoff)
 
+  // Disponibilidad al día: cuando cambian reservas, tarifas o propiedades (una reserva que se
+  // confirma, se cancela o cambia de pendiente de seña a DNI, acá o en otra computadora) se
+  // vuelve a calcular con la misma búsqueda. Al volver a la pestaña se consulta el servidor.
+  useEffect(() => {
+    const reload = () => {
+      setProperties(loadProperties())
+      setBase(loadAvailabilityData(null))
+    }
+    const onVisible = () => { if (document.visibilityState === 'visible') void pullFromServer() }
+    window.addEventListener(DATA_UPDATED_EVENT, reload)
+    window.addEventListener('checkandpoint:data-restored', reload)
+    window.addEventListener('storage', reload) // otra pestaña
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.removeEventListener(DATA_UPDATED_EVENT, reload)
+      window.removeEventListener('checkandpoint:data-restored', reload)
+      window.removeEventListener('storage', reload)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [])
+
   const data = useMemo(() => ({ ...base, usdArs }), [base, usdArs])
   // Tarjetas: sólo libres toda la estadía. Calendario: también parciales (mismos filtros).
   const results = useMemo(
     () => (applied ? sortResults(runSearch(properties, applied, data, filters), sort) : []),
     [applied, properties, data, filters, sort],
   )
+  // Tarjetas que permiten reservar (libres toda la estadía: sin pendiente de DNI en esas fechas).
+  const bookableCount = results.filter(r => r.quote.available).length
   const calendarResults = useMemo(
     () => (applied ? runSearch(properties, applied, data, filters, { partial: true }) : []),
     [applied, properties, data, filters],
@@ -213,7 +241,8 @@ export default function AvailabilitySearchPage() {
                   <div className="flex flex-wrap items-center gap-4">
                     <h2 className="text-lg font-semibold text-gray-900">
                       {view === 'cards'
-                        ? (results.length === 1 ? '1 alojamiento disponible' : `${results.length} alojamientos disponibles`)
+                        // Las que tienen una reserva pendiente de DNI en esas fechas no permiten reservar.
+                        ? `${results.length} alojamiento${results.length === 1 ? '' : 's'} · ${bookableCount} disponible${bookableCount === 1 ? '' : 's'} toda la estadía`
                         : `${calendarResults.length} alojamiento${calendarResults.length === 1 ? '' : 's'} · ${results.length} libre${results.length === 1 ? '' : 's'} toda la estadía`}
                     </h2>
                     {view === 'cards' && results.length > 1 && (

@@ -20,8 +20,10 @@ import {
   pendingExpiryLabel,
   currencyRateOf,
   formatRate,
-  bookingTotals,
+  bookingDisplay,
+  formatAmount,
 } from '@/lib/reservations'
+import { useExchangeRate } from '@/lib/exchangeRate'
 import { loadProperties, Property, ZONAS, PROPERTY_TYPES, AMENITIES } from '@/lib/properties'
 import { canCurrent, currentUserType, isAdminType } from '@/lib/permissions'
 import { formatDay } from '@/lib/rates'
@@ -80,6 +82,9 @@ export default function BookingsPage() {
   }>(null)
 
   const [properties, setProperties] = useState<Property[]>([])
+  // Reservas en pesos: base en dólares, se muestran con la cotización de hoy.
+  const { info: rateInfo } = useExchangeRate()
+  const liveRate = rateInfo?.rate ?? null
 
   useEffect(() => {
     setReservations(loadReservations())
@@ -108,8 +113,6 @@ export default function BookingsPage() {
   // "2026-12-18" -> "18/12/2026" (sin pasar por UTC: si no, en Argentina muestra el día anterior).
   const formatDate = formatDay
 
-  const money = (value: number) => (value ? value.toLocaleString('es-AR') : '0')
-  const currencySymbol = (currency: string) => (currency === 'PESOS' ? '$' : 'US$')
 
   const runSearch = () => {
     setApplied({
@@ -536,12 +539,22 @@ export default function BookingsPage() {
                         {r.condition && ` (${getConditionName(r.condition)})`}
                       </td>
                       <td className="px-3 py-3 text-gray-700">{r.nights}</td>
-                      <td className="px-3 py-3 text-gray-700">{currencySymbol(r.currency)}{money(r.valorNoches)}</td>
-                      <td className="px-3 py-3 text-gray-700">{r.mascotasEnabled ? `${currencySymbol(r.currency)}${money(r.mascotasValue)}` : '-'}</td>
-                      <td className="px-3 py-3 text-gray-700">{r.cocheraEnabled ? `${currencySymbol(r.currency)}${money(r.cocheraValue)}` : '-'}</td>
-                      <td className="px-3 py-3 text-gray-700">{currencySymbol(r.currency)}{money(r.cargos)}</td>
-                      <td className="px-3 py-3 text-gray-700">{r.descuento ? `${r.descuento}%` : '-'}</td>
-                      <td className="px-3 py-3 font-medium text-gray-900">{currencySymbol(r.currency)}{money(bookingTotals(r).pagar)}</td>
+                      {(() => {
+                        const d = bookingDisplay(r, liveRate)
+                        const a = (v: number) => formatAmount(d, v)
+                        return (
+                          <>
+                            <td className="px-3 py-3 text-gray-700">{a(d.valorNoches)}</td>
+                            <td className="px-3 py-3 text-gray-700">{r.mascotasEnabled ? a(d.mascotasValue) : '-'}</td>
+                            <td className="px-3 py-3 text-gray-700">{r.cocheraEnabled ? a(d.cocheraValue) : '-'}</td>
+                            <td className="px-3 py-3 text-gray-700">{a(d.cargos)}</td>
+                            <td className="px-3 py-3 text-gray-700">{r.descuento ? `${r.descuento}%` : '-'}</td>
+                            <td className="px-3 py-3 font-medium text-gray-900" title={d.rate ? `En pesos con la cotización de hoy ($${formatRate(d.rate)})` : undefined}>
+                              {a(d.pagar)}
+                            </td>
+                          </>
+                        )
+                      })()}
                     </tr>
                   ))}
                 </tbody>

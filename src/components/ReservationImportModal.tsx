@@ -5,7 +5,8 @@ import { Upload, FileSpreadsheet, Link2 } from 'lucide-react'
 import Modal from './Modal'
 import SearchSelect from './SearchSelect'
 import { loadProperties, Property } from '@/lib/properties'
-import { loadReservations, Reservation } from '@/lib/reservations'
+import { loadReservations, Reservation, withUsdAmounts } from '@/lib/reservations'
+import { rateBasis, useExchangeRate } from '@/lib/exchangeRate'
 import { loadRates, RatesMap } from '@/lib/rates'
 import { readSheetFile, SheetTable } from '@/lib/sheetFile'
 import { buildReservationImport, CREATE_COCHERA, hasReservationHeader, type ReservationImportRow } from '@/lib/reservationImport'
@@ -58,6 +59,9 @@ export default function ReservationImportModal({ onClose, onImported }: {
   const [readError, setReadError] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState<'' | 'reading' | 'saving'>('')
+  // La base de las reservas es el dólar: las de la planilla en pesos se pasan a USD con la
+  // cotización de hoy (queda registrada en cada una).
+  const { info: rateInfo } = useExchangeRate()
 
   const built = useMemo(() => {
     if (!source) return { result: null, buildError: '' }
@@ -112,14 +116,25 @@ export default function ReservationImportModal({ onClose, onImported }: {
 
   const doImport = async () => {
     if (nothing) return
-    setBusy('saving')
     setError('')
+    const rate = rateInfo?.rate ?? null
+    const items = toSave.map(r => {
+      const usd = withUsdAmounts(r.reservation!, rate)
+      return usd && usd !== r.reservation && r.reservation!.currency === 'PESOS'
+        ? { ...usd, exchangeRateBasis: rateInfo ? rateBasis(rateInfo) : null, currencyRateBasis: rateInfo ? rateBasis(rateInfo) : null }
+        : usd
+    })
+    if (items.some(r => !r)) {
+      setError('Falta la cotización del dólar para pasar a dólares las reservas en pesos. Probá de nuevo en unos segundos.')
+      return
+    }
+    setBusy('saving')
     try {
       const res = await fetch('/api/reservations/import', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem(TOKEN_KEY) || ''}` },
         body: JSON.stringify({
-          items: toSave.map(r => r.reservation),
+          items,
           cocheras: newCocheras,
           blocks: blocks.map(b => ({ propertyId: b.propertyId, checkIn: b.checkIn, checkOut: b.checkOut })),
         }),
@@ -140,7 +155,7 @@ export default function ReservationImportModal({ onClose, onImported }: {
   return (
     <Modal
       title="Importar reservas"
-      description="Elegí la planilla de reservas (.xlsx o .csv) con la fila de títulos (PROPIEDAD, ESTADO RESERVA, CHECK IN, CHECK OUT…). La propiedad tiene que existir en Alojamientos con el mismo nombre (o vincularla). Se importan con el estado y el valor de la planilla (sin canal en «BOOKING ??» = Directa con importe manual); teléfono, DNI, comprobante y seña quedan para completar. Las fechas sin huésped (dueños, arreglos) se pueden cargar como bloqueos del calendario."
+      description="Elegí la planilla de reservas (.xlsx o .csv) con la fila de títulos (PROPIEDAD, ESTADO RESERVA, CHECK IN, CHECK OUT…). La propiedad tiene que existir en Alojamientos con el mismo nombre (o vincularla). Se importan con el estado y el valor de la planilla (sin canal en «BOOKING ??» = Directa con importe manual); la seña se calcula con el 20 % predeterminado; teléfono, DNI, comprobante y lo recibido quedan para completar. Las fechas sin huésped (dueños, arreglos) se pueden cargar como bloqueos del calendario."
       onClose={onClose}
       wide
     >

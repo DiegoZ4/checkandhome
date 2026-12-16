@@ -2,7 +2,7 @@
 
 import { AlertTriangle, Home, MapPin } from 'lucide-react'
 import { AMENITIES, type Property } from '@/lib/properties'
-import { formatUnit, type StayQuote, type Unit } from '@/lib/availability'
+import { formatUnit, pendingStatusOf, type PendingStatus, type StayQuote, type Unit } from '@/lib/availability'
 
 // Comodidades que se destacan en la foto, en este orden (después de mascotas y cochera).
 const HIGHLIGHT = ['wifi', 'aireAcondicionado', 'vistaAlMar', 'terrazaBalcon', 'parrilla']
@@ -14,6 +14,14 @@ export function includesText(q: StayQuote, pets: number): string {
   if (pets > 0 && q.pets > 0) parts.push(pets === 1 ? '1 mascota' : `${pets} mascotas`)
   return `Incluye ${parts.slice(0, -1).join(', ')} y ${parts.at(-1)}`
 }
+
+// Indicador de la estadía consultada (debajo de los datos del departamento, antes del precio).
+const STATUS: Record<PendingStatus, { title: string; className: string; detailClass: string }> = {
+  LIBRE: { title: 'Disponible', className: 'bg-green-50 text-green-800', detailClass: 'text-green-700' },
+  SENA: { title: 'Pendiente de seña', className: 'bg-yellow-100 text-yellow-900', detailClass: 'text-yellow-800' },
+  DNI: { title: 'Pendiente de DNI', className: 'bg-orange-100 text-orange-900', detailClass: 'text-orange-800' },
+}
+const pendingText = (n: number) => `${n} reserva${n === 1 ? '' : 's'} pendiente${n === 1 ? '' : 's'}`
 
 /** Etiquetas sobre la foto: mascotas y cochera si la búsqueda las pide, y comodidades. */
 function tags(p: Property, pets: number, wantsGarage: boolean): string[] {
@@ -39,6 +47,12 @@ export default function ResultCard({ property: p, quote: q, pets, wantsGarage, u
 }) {
   const money = (usd: number) => formatUnit(usd, unit, usdArs)
   const priced = q.missingRates.length === 0 && !q.needsRate
+  // Reservas pendientes en las fechas consultadas: de DNI no permite reservar; de seña, con aviso.
+  const status = pendingStatusOf(q)
+  const s = STATUS[status]
+  const statusDetail = status === 'LIBRE'
+    ? `${q.nightCount - q.occupied.length} de ${q.nightCount} noche${q.nightCount === 1 ? '' : 's'} libre${q.nightCount === 1 ? '' : 's'}`
+    : `${pendingText(q.pendingCount)} · ${status === 'DNI' ? 'No permite reservar' : 'Permite reservar con aviso'}`
   const details = [
     p.zona,
     p.maxGuests && `Hasta ${p.maxGuests} huéspedes`,
@@ -69,7 +83,18 @@ export default function ResultCard({ property: p, quote: q, pets, wantsGarage, u
           </p>
         )}
 
-        {priced ? (
+        <div data-status={status} className={`mt-3 rounded-md px-3 py-2 ${s.className}`}
+          title={status === 'LIBRE' ? undefined : 'Reservas pendientes en las fechas consultadas'}>
+          <p className="text-sm font-semibold">{s.title}</p>
+          <p className={`text-xs ${s.detailClass}`}>{statusDetail}</p>
+        </div>
+
+        {status === 'DNI' ? (
+          <div className="mt-3">
+            <p className="text-sm font-semibold text-orange-800">No disponible para las fechas consultadas</p>
+            <p className="mt-1 text-xs text-gray-500">Consultá el detalle para conocer el motivo.</p>
+          </div>
+        ) : priced ? (
           <div className="mt-3">
             <div className="flex items-baseline justify-between gap-2">
               <span className="text-sm text-gray-600">Total por {q.nightCount} noche{q.nightCount === 1 ? '' : 's'}</span>
@@ -90,21 +115,14 @@ export default function ResultCard({ property: p, quote: q, pets, wantsGarage, u
           </p>
         )}
 
-        <div className="mt-3 space-y-1 border-t border-gray-100 pt-2 text-xs text-gray-600">
+        {status !== 'DNI' && <div className="mt-3 space-y-1 border-t border-gray-100 pt-2 text-xs text-gray-600">
           {q.garage.offered && (
             <div className="flex justify-between"><span>Cochera opcional</span><span className="font-medium">+ {money(q.garage.amount)}</span></div>
           )}
           {q.deposit > 0 && (
             <div className="flex justify-between"><span>Depósito reembolsable aparte</span><span className="font-medium">{money(q.deposit)}</span></div>
           )}
-        </div>
-
-        {q.pendingCount > 0 && (
-          <span className="mt-2 inline-flex w-fit rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800"
-            title="Reservas pendientes en esas fechas: no ocupan las noches hasta confirmarse">
-            {q.pendingCount} pendiente{q.pendingCount === 1 ? '' : 's'}
-          </span>
-        )}
+        </div>}
 
         <div className="mt-auto pt-4">
           <button type="button" onClick={onDetail}

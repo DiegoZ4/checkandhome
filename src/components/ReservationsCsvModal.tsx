@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { Download } from 'lucide-react'
 import Modal from './Modal'
+import { useExchangeRate } from '@/lib/exchangeRate'
 import type { Reservation } from '@/lib/reservations'
 import {
   EMPTY_CSV_FILTERS,
@@ -29,6 +30,8 @@ export default function ReservationsCsvModal({
   onClose: () => void
 }) {
   const [f, setF] = useState<CsvFilters>(EMPTY_CSV_FILTERS)
+  // Reservas en pesos: con la cotización de hoy (la base es el dólar).
+  const { info: rateInfo } = useExchangeRate()
   const error = csvFiltersError(f)
   const rows = error ? [] : filterForCsv(reservations, f)
 
@@ -37,7 +40,7 @@ export default function ReservationsCsvModal({
 
   const download = () => {
     if (error || !rows.length) return
-    downloadCsv(reservationsCsv(rows, cocheraName), csvFileName(f))
+    downloadCsv(reservationsCsv(rows, cocheraName, rateInfo?.rate ?? null), csvFileName(f))
     onClose()
   }
 

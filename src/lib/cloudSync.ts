@@ -47,6 +47,8 @@ export const COLLECTIONS: CollectionConfig[] = [
 const byKey = new Map(COLLECTIONS.map((c) => [c.key, c]))
 
 export const TOKEN_KEY = 'checkAndPointToken'
+/** Evento de window al traer del servidor datos que cambiaron (detail: claves de localStorage). */
+export const DATA_UPDATED_EVENT = 'checkandpoint:data-updated'
 export const USER_KEY = 'checkAndPointUser'
 const QUEUE_KEY = 'checkAndPointSyncQueue'
 // Marca que este navegador ya se sincronizó al menos una vez (ver migración en pullFromServer).
@@ -332,6 +334,7 @@ export async function pullFromServer(token = getToken()): Promise<PullResult> {
 
   const firstSync = origGetItem.call(localStorage, INIT_KEY) !== '1'
   const queue = readQueue()
+  const changed: string[] = [] // claves de localStorage que cambiaron con lo descargado
 
   for (const { cfg, data } of responses) {
     const localRaw = localStorage.getItem(cfg.key)
@@ -341,7 +344,7 @@ export async function pullFromServer(token = getToken()): Promise<PullResult> {
       if (pending.length) continue // gana el cambio local pendiente
       if (data.value !== null && data.value !== undefined) {
         const serverRaw = JSON.stringify(data.value)
-        if (serverRaw !== localRaw) setLocalSilently(cfg.key, serverRaw)
+        if (serverRaw !== localRaw) { setLocalSilently(cfg.key, serverRaw); changed.push(cfg.key) }
       } else if (firstSync && localRaw !== null) {
         const value = parse(localRaw)
         if (value !== undefined && value !== null) enqueue({ key: cfg.key, value })
@@ -368,9 +371,12 @@ export async function pullFromServer(token = getToken()): Promise<PullResult> {
     }
 
     const merged = JSON.stringify(fromItems(cfg.kind, items.values()))
-    if (merged !== localRaw) setLocalSilently(cfg.key, merged)
+    if (merged !== localRaw) { setLocalSilently(cfg.key, merged); changed.push(cfg.key) }
   }
 
+  // Las páginas abiertas que muestran esos datos (p. ej. el buscador de disponibilidad) se
+  // actualizan: una reserva confirmada, cancelada o que cambió de estado en otra computadora.
+  if (changed.length) window.dispatchEvent(new CustomEvent(DATA_UPDATED_EVENT, { detail: changed }))
   if (firstSync) origSetItem.call(localStorage, INIT_KEY, '1')
   if (readQueue().length) schedule(0)
   return 'ok'

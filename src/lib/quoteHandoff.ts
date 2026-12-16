@@ -23,6 +23,8 @@ export interface QuoteHandoff {
   usd: UsdLines // importes cotizados, base USD
   senaPct: SenaPct
   senaAmount: number // seña informada al huésped, en la moneda de la cotización
+  /** Pendientes de seña superpuestas que ya se aceptaron con «Reservar igualmente» (no se vuelve a preguntar). */
+  pendingSenaAccepted?: number[]
 }
 
 export function saveQuoteHandoff(h: QuoteHandoff) {

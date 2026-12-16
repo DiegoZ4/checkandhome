@@ -23,7 +23,14 @@ import {
   calcNights,
   roundUp,
   senaRoundingBase,
-  receivedOf,
+  senaReceivedAsEntered,
+  bookingUsd,
+  bookingDisplay,
+  displayAmounts,
+  formatAmount,
+  monedaOf,
+  SENA_MONEDA_DEFAULT,
+  type SenaMoneda,
   isPendingExpired,
   formatExpiry,
   toBookingAmounts,
@@ -33,13 +40,19 @@ import {
   BOOKING_CONDITIONS,
   DOC_TYPES,
   SENA_OPTIONS,
+  SENA_PCT_DEFAULT,
   BOOKING_STATUS_OPTIONS,
   missingDocuments,
   missingDocumentsText,
   type PendienteDe,
   Reservation,
   findOverlaps,
+  statusLabel,
+  PENDING_DNI_BLOCKED,
+  PENDING_SENA_WARNING,
 } from '@/lib/reservations'
+import ConfirmDialog from '@/components/ConfirmDialog'
+import SearchSelect from '@/components/SearchSelect'
 import { pullFromServer } from '@/lib/cloudSync'
 import { canWaiveSena, currentUserType, isAdminType } from '@/lib/permissions'
 import { dateKey, addDays } from '@/lib/rates'
@@ -73,8 +86,10 @@ const CURRENCY_OPTIONS = [
   { id: 'PESOS', name: 'Pesos argentinos' },
   { id: 'USD_BLUE', name: 'Dólar Blue (venta)' },
 ] as const
-const sumOf = (a: BookingAmounts) => a.valorNoches + a.cargos + a.mascotasValue + a.cocheraValue
 const r2 = (v: number) => Math.round(v * 100) / 100
+/** Cambio de Depto cuya reserva anterior no está en el sistema (se guarda sin relocatedFrom). */
+const NO_PREVIOUS_BOOKING = 'NONE'
+const r4 = (v: number) => Math.round(v * 10000) / 10000
 /** Fecha y hora local para <input type="datetime-local">: "2026-12-01T18:00" */
 const localDateTime = (d: Date) => `${dateKey(d)}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 const quoteDate = (iso: string) =>
@@ -123,8 +138,13 @@ function BookingForm() {
     currencyRate: { rate: number; basis: string | null } | null; pendingExpiresAt: string
     importeModo: ImporteModo; importeTotal: number | null
     channel: string; senaException: boolean; totalPagar: number
+    received: { moneda: SenaMoneda; amount: number; usd: number; rate: number | null }
     status: string; hasAttachment: boolean; hasPaymentProof: boolean; dniException: boolean
+    pendienteDe: PendienteDe | null; cocheraId: string
   } | null>(null)
+
+  // Advertencia antes de guardar: pendientes de seña superpuestas (y las que se cancelan al confirmar).
+  const [saveDialog, setSaveDialog] = useState<{ warn: Reservation[]; toCancel: Reservation[] } | null>(null)
 
   // Tipo de usuario Admin: importe manual (Directa / Cambio de Depto), sin seña fuera de Airbnb
   // y «No pedir DNI». El servidor valida lo mismo.
@@ -156,19 +176,23 @@ function BookingForm() {
     // Importe: manual de Admin (Directa / Cambio de Depto) o informado por Booking / Airbnb.
     // null = sigue al cálculo automático (precargado); un texto = importe ingresado.
     importeManual: false,
-    importe: null as string | null,
+    // Importe en USD (la base). null = sigue al cálculo automático (precargado); NaN = vacío.
+    // Se escribe en la moneda de la reserva y se guarda en dólares (ver importeText).
+    importe: null as number | null,
     valorNoches: '',
     mascotasEnabled: false,
     mascotasQty: '1',
     cocheraEnabled: false,
     cocheraId: '',
     descuento: '',
-    senaPct: '20',
+    senaPct: String(SENA_PCT_DEFAULT),
     // La seña no se edita: es el % del Total BRUTO, redondeado hacia arriba. senaManual sólo
     // conserva el importe de una reserva vieja cargada a mano ('' = calculada).
     senaManual: '',
     // Dinero efectivamente recibido (el Restante descuenta sólo esto). Arranca en 0.
     senaRecibida: '0',
+    // Moneda en que se recibió la seña: pesos por defecto (pocas veces dólares).
+    senaRecibidaMoneda: SENA_MONEDA_DEFAULT as SenaMoneda,
     status: 'PENDIENTE',
     // Pendiente de seña (por defecto) o de DNI.
     pendienteDe: 'SENA' as PendienteDe,
@@ -195,6 +219,9 @@ function BookingForm() {
       senaPct: String(handoff.senaPct),
     }
   })
+  // Texto del importe manual / de plataforma mientras se escribe (en la moneda de la reserva);
+  // null = se muestra el importe guardado en USD, convertido.
+  const [importeText, setImporteText] = useState<string | null>(null)
   const [hasAttachment, setHasAttachment] = useState(false)
   const [attachmentName, setAttachmentName] = useState('')
   const [hasPaymentProof, setHasPaymentProof] = useState(false)
@@ -209,10 +236,18 @@ function BookingForm() {
   const [editingId, setEditingId] = useState<number | null>(null)
   const [editingCreatedAt, setEditingCreatedAt] = useState('')
 
+  // La reserva se carga una sola vez (puede esperar a la cotización: ver abajo).
+  const editLoaded = useRef(false)
   useEffect(() => {
-    if (!editIdParam) return
+    if (!editIdParam || editLoaded.current) return
     const found = loadReservations().find(r => r.id === Number(editIdParam))
     if (!found) return
+    // Importes en USD (la base). Una reserva vieja en pesos sin cotización registrada se pasa a
+    // dólares con la de hoy: se espera a tenerla.
+    const usd = bookingUsd(found, currentRate)
+    if (!usd) return
+    editLoaded.current = true
+    const received = senaReceivedAsEntered(found)
 
     setEditingId(found.id)
     setEditingCreatedAt(found.createdAt)
@@ -231,22 +266,25 @@ function BookingForm() {
       dni: found.dni,
       currency: found.currency,
       channel: found.channel,
-      relocatedFrom: found.relocatedFrom ? String(found.relocatedFrom) : '',
+      // Cambio de Depto guardado sin reserva original: «Sin reserva anterior».
+      relocatedFrom: found.relocatedFrom ? String(found.relocatedFrom) : found.channel === 'CAMBIO_DEPTO' ? NO_PREVIOUS_BOOKING : '',
       condition: found.condition,
       importeManual: importeModoOf(found) === 'MANUAL',
-      importe: importeModoOf(found) !== 'AUTO' && found.importeTotal != null ? String(found.importeTotal) : null,
+      importe: importeModoOf(found) !== 'AUTO' && usd.importeTotal != null ? usd.importeTotal : null,
       valorNoches: String(found.valorNoches),
       mascotasEnabled: found.mascotasEnabled,
       mascotasQty: String(found.mascotasQty),
       cocheraEnabled: found.cocheraEnabled,
       cocheraId: found.cocheraId,
       descuento: String(found.descuento),
-      senaPct: String(found.senaPct),
-      // Reservas viejas con la seña escrita a mano: se respeta ese importe (hasta cambiar el %).
-      senaManual: !found.senaException &&
-        found.senaValue !== roundUp((bookingTotals(found).pagar * found.senaPct) / 100, senaRoundingBase(found.currency))
-        ? String(found.senaValue) : '',
-      senaRecibida: String(receivedOf(found)),
+      // Sin porcentaje (p. ej. importadas de la planilla): el predeterminado, 20 %.
+      senaPct: String(found.senaPct > 0 ? found.senaPct : SENA_PCT_DEFAULT),
+      // Reservas viejas con la seña escrita a mano: se respeta ese importe (en USD, hasta cambiar el %).
+      senaManual: !found.montosEnUsd && !found.senaException &&
+        found.senaPct > 0 && found.senaValue !== roundUp((bookingTotals(found).pagar * found.senaPct) / 100, senaRoundingBase(found.currency))
+        ? String(usd.senaValue) : '',
+      senaRecibida: String(received.amount),
+      senaRecibidaMoneda: received.moneda,
       status: found.status,
       pendienteDe: found.pendienteDe ?? 'SENA',
       pendingExpiresAt: found.pendingExpiresAt || '',
@@ -273,29 +311,34 @@ function BookingForm() {
       cocheraEnabled: found.cocheraEnabled,
       currency: found.currency,
       amounts: {
-        valorNoches: found.valorNoches,
-        cargos: found.cargos,
-        ...(found.limpiezaValue != null && found.servicioValue != null
-          ? { limpiezaValue: found.limpiezaValue, servicioValue: found.servicioValue } : {}),
-        mascotasValue: found.mascotasEnabled ? found.mascotasValue : 0,
-        cocheraValue: found.cocheraEnabled ? found.cocheraValue : 0,
-        garantia: found.garantia ?? 0,
+        valorNoches: usd.valorNoches,
+        cargos: usd.cargos,
+        ...(usd.limpiezaValue != null && usd.servicioValue != null
+          ? { limpiezaValue: usd.limpiezaValue, servicioValue: usd.servicioValue } : {}),
+        mascotasValue: usd.mascotasValue,
+        cocheraValue: usd.cocheraValue,
+        garantia: usd.garantia,
       },
-      exchangeRate: found.exchangeRate ?? null,
-      exchangeRateBasis: found.exchangeRateBasis ?? null,
+      // Reserva vieja en pesos sin cotización: queda registrada la de hoy, con la que se pasó a USD.
+      exchangeRate: found.exchangeRate ?? (found.currency === 'PESOS' && !found.montosEnUsd ? currentRate : null),
+      exchangeRateBasis: found.exchangeRateBasis ?? (found.currency === 'PESOS' && !found.montosEnUsd && rateInfo ? rateBasis(rateInfo) : null),
       currencyRate: currencyRateOf(found),
       pendingExpiresAt: found.pendingExpiresAt || '',
       importeModo: importeModoOf(found),
-      importeTotal: found.importeTotal ?? null,
+      importeTotal: usd.importeTotal,
       channel: found.channel,
       senaException: found.senaException,
-      totalPagar: bookingTotals(found).pagar,
+      totalPagar: usd.pagar,
+      // Seña recibida: si no se cambia, se conserva su conversión a USD (la del día en que se cargó).
+      received: { moneda: received.moneda, amount: received.amount, usd: usd.recibida, rate: found.senaRecibidaCotizacion ?? null },
       status: found.status,
       hasAttachment: found.hasAttachment,
       hasPaymentProof: found.hasPaymentProof,
       dniException: found.dniException,
+      pendienteDe: found.status === 'PENDIENTE' ? found.pendienteDe ?? null : null,
+      cocheraId: found.cocheraEnabled ? String(found.cocheraId ?? '') : '',
     })
-  }, [editIdParam])
+  }, [editIdParam, currentRate, rateInfo])
 
   const selectedProperty = properties.find(p => String(p.id) === data.propertyId)
 
@@ -452,6 +495,7 @@ function BookingForm() {
   const currentLines = currentQuote && !currentQuote.missingRates.length && !currentQuote.needsRate ? linesOf(currentQuote) : null
 
   // Editando sin cambiar lo que define el precio: se respetan los importes con que se reservó.
+  // Los importes están en USD (la base): cambiar la moneda sólo cambia cómo se muestran.
   const keepOriginal = !!original &&
     original.propertyId === data.propertyId &&
     original.checkInDate === data.checkInDate &&
@@ -459,26 +503,33 @@ function BookingForm() {
     original.mascotasEnabled === data.mascotasEnabled &&
     (!data.mascotasEnabled || original.mascotasQty === petsQty) &&
     original.cocheraEnabled === data.cocheraEnabled &&
-    original.currency === data.currency &&
     original.importeModo === importeModo
 
+  // Todos los importes en USD (la base); en pesos se muestran con la cotización (displayRate).
   const amounts: BookingAmounts | null = keepOriginal
     ? original!.amounts
     : useQuoted
-      ? toBookingAmounts(handoff!.usd, data.currency, rate)
-      : currentLines ? toBookingAmounts(currentLines, data.currency, rate) : null
+      ? toBookingAmounts(handoff!.usd, 'USD', null)
+      : currentLines ? toBookingAmounts(currentLines, 'USD', null) : null
 
   // Importe manual / de plataforma: sólo hacen falta limpieza, servicio, mascotas y garantía
   // (el valor noches sale del importe), aunque falten precios de noches en el calendario.
   const baseAmounts: BookingAmounts | null = amounts ??
-    (customAmount && currentQuote && !currentQuote.needsRate ? toBookingAmounts(linesOf(currentQuote), data.currency, rate) : null)
+    (customAmount && currentQuote && !currentQuote.needsRate ? toBookingAmounts(linesOf(currentQuote), 'USD', null) : null)
+
+  // Pesos: los importes (en USD) se muestran con la cotización del día (la de la propuesta
+  // mientras se aplique su precio). null = falta la cotización: se muestran en dólares.
+  const pesos = data.currency === 'PESOS'
+  const displayRate = pesos ? rate : null
 
   // Por qué no se pueden calcular los importes ('' = se pudieron, o falta elegir propiedad/fechas).
-  const priceIssue = keepOriginal || amounts || !currentQuote || (customAmount && baseAmounts) ? ''
-    : currentQuote.missingRates.length
-      ? `Faltan precios en el calendario para: ${currentQuote.missingRates.map(d => shortDate(d)).join(', ')}`
-      : !rateLoaded ? 'Cargando la cotización del dólar...'
-        : 'Falta la cotización del dólar para pasar a pesos los precios en USD.'
+  const priceIssue = pesos && !displayRate
+    ? (!rateLoaded ? 'Cargando la cotización del dólar...' : 'Falta la cotización del dólar para mostrar los importes en pesos.')
+    : keepOriginal || amounts || !currentQuote || (customAmount && baseAmounts) ? ''
+      : currentQuote.missingRates.length
+        ? `Faltan precios en el calendario para: ${currentQuote.missingRates.map(d => shortDate(d)).join(', ')}`
+        : !rateLoaded ? 'Cargando la cotización del dólar...'
+          : 'Falta la cotización del dólar para pasar a dólares los cargos en pesos.'
   // Planes de tarifa: mínimo de noches (sólo si la estadía es nueva o se cambió la propiedad
   // o las fechas; las reservas ya guardadas no se bloquean por un plan cargado después).
   const staySame = !!original && original.propertyId === data.propertyId &&
@@ -486,12 +537,15 @@ function BookingForm() {
   const minNightsError = !staySame && data.status !== 'CANCELADA' && data.channel !== 'CAMBIO_DEPTO' && currentQuote && !currentQuote.meetsMinNights
     ? currentQuote.minNightsIssue : ''
   const closedNights = currentQuote?.occupied.filter(o => o.reason === 'bloqueada').map(o => o.date) ?? []
+  // ¿Hay que volver a controlar la disponibilidad? Reserva nueva, o cambió el estado, el tipo de
+  // pendiente, la propiedad, las fechas o la cochera (igual que el servidor). Así una reserva ya
+  // guardada se puede seguir editando aunque después se haya cargado otra en esas fechas.
+  const availabilityChanged = !staySame || original!.status !== data.status ||
+    original!.pendienteDe !== (data.status === 'PENDIENTE' ? data.pendienteDe : null) ||
+    original!.cocheraId !== (data.cocheraEnabled ? String(data.cocheraId) : '')
 
-  // Precio cotizado vs. actual (misma estadía): si cambió, Reservas elige cuál aplicar.
-  const quotedAmounts = quoteApplies ? toBookingAmounts(handoff!.usd, data.currency, handoff!.usdArs ?? currentRate) : null
-  const nowAmounts = quoteApplies && currentLines ? toBookingAmounts(currentLines, data.currency, liveRate) : null
-  const priceChanged = !!quotedAmounts && !!nowAmounts && !!currentLines &&
-    (Math.abs(currentLines.total - handoff!.usd.total) > 0.005 || sumOf(quotedAmounts) !== sumOf(nowAmounts))
+  // Precio cotizado vs. actual (misma estadía, en USD): si cambió, Reservas elige cuál aplicar.
+  const priceChanged = quoteApplies && !!currentLines && Math.abs(currentLines.total - handoff!.usd.total) > 0.005
   // Cotización que queda registrada en la reserva (en cualquier moneda): la de la reserva si no
   // cambió lo que define el precio, la de la propuesta si se aplica su precio, o la vigente.
   const rateIsLive = !keepOriginal && !useQuoted
@@ -503,10 +557,13 @@ function BookingForm() {
   // «Cotización» de la moneda elegida, registrada al hacer la reserva. Pesos: la de la conversión.
   // Dólar oficial / blue: ese dólar de hoy con el criterio configurado; al editar se conserva
   // la registrada mientras no cambie la moneda.
-  const currencyRate = data.currency === 'PESOS'
+  const currencyRate = pesos
     ? (exchangeRate ? { rate: exchangeRate, basis: exchangeRateBasis } : null)
     : original && original.currency === data.currency ? original.currencyRate
       : currencyQuote(data.currency, rateInfo)
+  // Cotización para pasar a USD la seña recibida en pesos (la de hoy): en pesos, la que se usa
+  // para mostrar; en dólar oficial / blue, ese dólar de hoy.
+  const receiptRate = pesos ? displayRate : currencyQuote(data.currency, rateInfo)?.rate ?? currencyRate?.rate ?? null
 
   const calc = useMemo(() => {
     const nights = calcNights(data.checkInDate, data.checkOutDate)
@@ -517,63 +574,90 @@ function BookingForm() {
 
     // Importe bruto del cálculo automático (precarga del manual / de la plataforma).
     const autoBruto = amounts ? r2(amounts.valorNoches + amounts.cargos + (petsIncluded ? amounts.mascotasValue : 0)) : null
-    // Importe manual o de la plataforma (null = falta).
+    // Importe manual o de la plataforma, en USD (null = falta).
     const importe = !customAmount ? null
       : data.importe === null ? autoBruto
-        : data.importe.trim() === '' ? null : num(data.importe)
+        : Number.isNaN(data.importe) ? null : data.importe
     // Con importe: valor noches = importe − limpieza − servicio − mascotas incluidas.
-    const valorNoches = customAmount ? (importe === null ? 0 : r2(importe - a.cargos - petsInBruto)) : a.valorNoches
+    const valorNoches = customAmount ? (importe === null ? 0 : r4(importe - a.cargos - petsInBruto)) : a.valorNoches
 
     // Valor Reserva V11: el descuento se aplica sólo sobre el valor de las noches (no sobre
     // limpieza, servicio, mascotas ni garantía). La cochera va aparte: no suma al total.
     const descuentoPct = Math.min(100, Math.max(0, num(data.descuento)))
-    const descuentoAmount = r2((Math.max(0, valorNoches) * descuentoPct) / 100)
+    const descuentoAmount = r4((Math.max(0, valorNoches) * descuentoPct) / 100)
     // Total BRUTO = noches + limpieza + servicio + mascotas incluidas, antes del descuento
     // (con importe manual / de plataforma, es ese importe).
-    const totalBruto = customAmount ? importe ?? 0 : r2(valorNoches + a.cargos + petsInBruto)
+    const totalBruto = customAmount ? importe ?? 0 : r4(valorNoches + a.cargos + petsInBruto)
     // Total NETO = Total BRUTO − descuento sobre noches.
-    const totalNeto = r2(Math.max(0, totalBruto - descuentoAmount))
+    const totalNeto = r4(Math.max(0, totalBruto - descuentoAmount))
     // Total a pagar: el NETO (+ el extra de mascotas en Booking, que va fuera del importe).
     const mascotasExtra = petsIncluded ? 0 : a.mascotasValue
-    const totalPagar = r2(totalNeto + mascotasExtra)
+    const totalPagar = r4(totalNeto + mascotasExtra)
 
-    // Seña: porcentaje del total a pagar, redondeado hacia arriba ($1.000 en pesos, US$10 en
-    // dólares). senaManual sólo conserva el importe de una reserva vieja cargado a mano.
-    // Sin seña: la seña requerida es 0 (lo ya recibido se conserva).
-    const senaAuto = senaWaived ? 0 : roundUp((totalPagar * num(data.senaPct)) / 100, senaRoundingBase(data.currency))
-    // La seña escrita a mano en una reserva vieja vale mientras el total a pagar sea el mismo.
-    const senaValue = !senaWaived && data.senaManual !== '' && original && Math.abs(totalPagar - original.totalPagar) < 0.005
-      ? num(data.senaManual) : senaAuto
-    // Restante: se descuenta sólo el dinero efectivamente recibido.
-    const recibido = num(data.senaRecibida)
-    const restante = r2(Math.max(0, totalPagar - recibido))
+    // Restante: se descuenta sólo el dinero efectivamente recibido, en USD. Lo recibido en pesos
+    // se pasa a dólares con la cotización del día en que se carga (si no se cambia, se conserva
+    // la conversión guardada). null = falta la cotización.
+    const recibidoIngresado = num(data.senaRecibida)
+    const sameReceived = !!original && original.received.moneda === data.senaRecibidaMoneda &&
+      Math.abs(original.received.amount - recibidoIngresado) < 0.005
+    const recibidoRate = data.senaRecibidaMoneda === 'USD' ? 1 : sameReceived ? original!.received.rate : receiptRate
+    const recibidoConv = sameReceived ? original!.received.usd
+      : data.senaRecibidaMoneda === 'USD' ? recibidoIngresado
+        : recibidoRate ? r4(recibidoIngresado / recibidoRate) : null
+    const recibido = recibidoConv ?? 0
+    const recibidoSinCotizacion = recibidoConv === null
+    const restante = r4(Math.max(0, totalPagar - recibido))
+
+    // La seña escrita a mano en una reserva vieja (USD) vale mientras el total a pagar sea el mismo.
+    const senaManualActive = !senaWaived && data.senaManual !== '' && !!original && Math.abs(totalPagar - original.totalPagar) < 0.005
+    // Importes en la moneda de la reserva. Seña: % del total a pagar en esa moneda, redondeado
+    // hacia arriba ($1.000 en pesos, US$10 en dólares). Sin seña: la seña requerida es 0.
+    const disp = displayAmounts(
+      {
+        valorNoches, cargos: a.cargos, limpiezaValue: a.limpiezaValue ?? null, servicioValue: a.servicioValue ?? null,
+        mascotasValue: a.mascotasValue, cocheraValue: a.cocheraValue, garantia: a.garantia,
+        bruto: totalBruto, descuento: r4(totalBruto - totalNeto), neto: totalNeto, pagar: totalPagar,
+        senaValue: senaManualActive ? num(data.senaManual) : 0, recibida: recibido, importeTotal: importe,
+      },
+      { pesos: !!displayRate, rate: displayRate, senaPct: senaManualActive ? null : num(data.senaPct), senaException: senaWaived },
+    )!
+    // Seña requerida en USD (la que se guarda): la mostrada, pasada a dólares.
+    const senaValue = senaManualActive ? num(data.senaManual) : displayRate ? r4(disp.senaValue / displayRate) : disp.senaValue
 
     return {
       nights, ...a, valorNoches, petsIncluded, autoBruto, importe, mascotasExtra,
-      descuentoPct, descuentoAmount, totalBruto, totalNeto, totalPagar, senaAuto, senaValue, recibido, restante,
+      descuentoPct, descuentoAmount, totalBruto, totalNeto, totalPagar, senaValue, senaManualActive,
+      recibidoIngresado, recibido, recibidoRate: recibidoConv === null ? null : recibidoRate, recibidoSinCotizacion, restante, disp,
     }
-  }, [data, amounts, baseAmounts, customAmount, senaWaived, original])
+  }, [data, amounts, baseAmounts, customAmount, senaWaived, original, displayRate, receiptRate])
+  const disp = calc.disp
+  const fmt = (v: number) => formatAmount(disp, v)
 
   // Importe manual: precarga el total automático; al volver, se recalcula según el calendario.
   const toggleManual = () => {
     setData(prev => (prev.importeManual
       ? { ...prev, importeManual: false, importe: null }
-      : { ...prev, importeManual: true, importe: calc.autoBruto != null ? String(calc.autoBruto) : null }))
+      : { ...prev, importeManual: true, importe: calc.autoBruto }))
+    setImporteText(null)
     setErrors(prev => ({ ...prev, importe: '', channel: '' }))
   }
   // ¿Se ingresa, cambia o quita un importe manual? (sólo Admin; el servidor también lo valida)
   const manualChanged = original?.importeModo === 'MANUAL'
-    ? importeModo !== 'MANUAL' || calc.importe === null || r2(calc.importe) !== r2(original.importeTotal ?? NaN)
+    ? importeModo !== 'MANUAL' || calc.importe === null || r4(calc.importe) !== r4(original.importeTotal ?? NaN)
     : importeModo === 'MANUAL'
 
   const money = (v: number) => v.toLocaleString('es-AR')
-  const currencySymbol = data.currency === 'PESOS' ? '$' : 'US$'
+  const currencySymbol = disp.symbol
+  /** Un importe en USD, en la moneda en que se muestra la reserva. */
+  const shownOf = (usd: number) => (disp.rate ? Math.round(usd * disp.rate) : r2(usd))
 
   // Reservas CONFIRMADAS que chocan con las fechas elegidas (mismo alojamiento / misma
   // cochera): bloquean. Las pendientes no ocupan noches, sólo se avisan. Una reserva que
   // se guarda cancelada no se verifica.
   // ---------- Cambio de Depto (reubicación) ----------
-  const relocatedFromId = data.channel === 'CAMBIO_DEPTO' && data.relocatedFrom ? Number(data.relocatedFrom) : null
+  // «Sin reserva anterior»: la reserva de la que viene el huésped no está en el sistema (no se cancela nada).
+  const withoutPrevious = data.channel === 'CAMBIO_DEPTO' && data.relocatedFrom === NO_PREVIOUS_BOOKING
+  const relocatedFromId = data.channel === 'CAMBIO_DEPTO' && data.relocatedFrom && !withoutPrevious ? Number(data.relocatedFrom) : null
   const relocationOriginal = relocatedFromId ? allReservations.find(r => r.id === relocatedFromId) ?? null : null
   // Ya guardada como reubicación: la original no se cambia.
   const relocationLocked = !!editingId && !!original?.relocatedFrom
@@ -585,12 +669,33 @@ function BookingForm() {
       (r.status !== 'CANCELADA' && !r.relocatedTo && r.checkOutDate >= today)))
     .sort((a, b) => a.checkInDate.localeCompare(b.checkInDate) || a.id - b.id)
   const relocationLabel = (r: Reservation) =>
-    `#${r.id} · ${`${r.firstName} ${r.lastName}`.trim() || 'Sin nombre'} · ${r.propertyName} · ${shortDate(r.checkInDate)} al ${shortDate(r.checkOutDate)}`
+    `#${r.id} · ${`${r.firstName} ${r.lastName}`.trim() || 'Sin nombre'}${r.dni ? ` · DNI ${r.dni}` : ''} · ${r.propertyName} · ${shortDate(r.checkInDate)} al ${shortDate(r.checkOutDate)}`
+  // Opciones del selector con buscador: «Sin reserva anterior» primero y después las reservas
+  // (se buscan por número, nombre, apellido, DNI —con o sin puntos—, propiedad o fechas).
+  const relocationGroups = [
+    { label: 'Sin reserva en el sistema', options: [{ value: NO_PREVIOUS_BOOKING, label: 'Sin reserva anterior' }] },
+    {
+      label: 'Reservas',
+      options: relocationCandidates.map(r => ({ value: String(r.id), label: relocationLabel(r), keywords: `${r.id} ${r.dni || ''} ${r.phone || ''}` })),
+    },
+  ]
 
   /** Elegir la reserva original: copia los datos del huésped, la estadía y lo recibido. */
   const chooseRelocation = (id: string) => {
     const o = allReservations.find(r => String(r.id) === id)
     setErrors(prev => ({ ...prev, relocatedFrom: '' }))
+    // Pasar de una reserva original a «Sin reserva anterior»: se quita lo que se había copiado de ella.
+    if (id === NO_PREVIOUS_BOOKING && relocationOriginal && !editingId) {
+      setData(prev => ({
+        ...prev, relocatedFrom: id, firstName: '', lastName: '', phone: '', dni: '',
+        senaRecibida: '0', senaRecibidaMoneda: SENA_MONEDA_DEFAULT,
+      }))
+      setHasAttachment(false)
+      setAttachmentName('')
+      setHasPaymentProof(false)
+      setPaymentProofName('')
+      return
+    }
     if (!o || editingId) {
       setData(prev => ({ ...prev, relocatedFrom: id }))
       return
@@ -611,7 +716,9 @@ function BookingForm() {
       mascotasQty: String(o.mascotasQty || 1),
       currency: o.currency === 'PESOS' || o.currency === 'USD_BLUE' ? o.currency : 'USD_OFICIAL',
       senaManual: '',
-      senaRecibida: String(receivedOf(o)),
+      // Lo recibido pasa en dólares (la base), con la conversión que ya tenía la original.
+      senaRecibida: String(r2(bookingUsd(o, liveRate)?.recibida ?? 0)),
+      senaRecibidaMoneda: 'USD',
     }))
     setHasAttachment(o.hasAttachment)
     setAttachmentName(o.attachmentName)
@@ -619,27 +726,29 @@ function BookingForm() {
     setPaymentProofName(o.paymentProofName)
   }
 
+  // Lo que impide guardar: reservas confirmadas y pendientes de DNI vigentes en esas fechas
+  // (mismo alojamiento, o misma cochera si se pidió). Las de DNI sólo si la disponibilidad cambió.
   const overlapsFor = (all: Reservation[]) => {
-    if (data.status === 'CANCELADA') return { property: [], cochera: [] }
+    if (data.status === 'CANCELADA') return { property: [], cochera: [], dni: [], dniCochera: [] }
     const list = withoutRelocated(all)
+    const range = { checkIn: data.checkInDate, checkOut: data.checkOutDate, excludeId: editingId }
+    const withCochera = data.cocheraEnabled
     return {
-      property: findOverlaps(list, {
-        field: 'propertyId', id: data.propertyId, checkIn: data.checkInDate, checkOut: data.checkOutDate, excludeId: editingId,
-      }),
-      cochera: data.cocheraEnabled
-        ? findOverlaps(list, {
-            field: 'cocheraId', id: data.cocheraId, checkIn: data.checkInDate, checkOut: data.checkOutDate, excludeId: editingId,
-          })
-        : [],
+      property: findOverlaps(list, { field: 'propertyId', id: data.propertyId, ...range }),
+      cochera: withCochera ? findOverlaps(list, { field: 'cocheraId', id: data.cocheraId, ...range }) : [],
+      dni: availabilityChanged ? findOverlaps(list, { field: 'propertyId', id: data.propertyId, ...range, status: 'PENDIENTE_DNI' }) : [],
+      dniCochera: availabilityChanged && withCochera
+        ? findOverlaps(list, { field: 'cocheraId', id: data.cocheraId, ...range, status: 'PENDIENTE_DNI' }) : [],
     }
   }
   const overlaps = overlapsFor(allReservations)
-  // Pendientes que se superponen (mismo alojamiento, o misma cochera si se pidió). No ocupan
-  // noches: se avisan, y si esta reserva se guarda CONFIRMADA se cancelan.
+  // Pendientes de seña (o sin tipo, o vencidas) que se superponen (mismo alojamiento, o misma
+  // cochera si se pidió). No ocupan noches: se avisan antes de guardar, y si esta reserva se
+  // guarda CONFIRMADA se cancelan.
   const pendingOverlapsIn = (all: Reservation[]) => {
     if (data.status === 'CANCELADA') return []
     const list = withoutRelocated(all)
-    const range = { checkIn: data.checkInDate, checkOut: data.checkOutDate, excludeId: editingId, status: 'PENDIENTE' as const }
+    const range = { checkIn: data.checkInDate, checkOut: data.checkOutDate, excludeId: editingId, status: 'PENDIENTE_AVISO' as const }
     const found = [
       ...findOverlaps(list, { field: 'propertyId', id: data.propertyId, ...range }),
       ...(data.cocheraEnabled ? findOverlaps(list, { field: 'cocheraId', id: data.cocheraId, ...range }) : []),
@@ -650,7 +759,7 @@ function BookingForm() {
 
   const describeOverlap = (r: Reservation) =>
     `${`${r.firstName} ${r.lastName}`.trim() || 'Sin nombre'} (${shortDate(r.checkInDate)} al ${shortDate(r.checkOutDate)}, ${
-      isPendingExpired(r) ? 'pendiente vencida' : r.status.toLowerCase()})`
+      isPendingExpired(r) ? 'pendiente vencida' : statusLabel(r).toLowerCase()})`
 
   const validateForm = (reservationsList: Reservation[] = allReservations) => {
     const newErrors: { [key: string]: string } = {}
@@ -660,6 +769,13 @@ function BookingForm() {
     }
     if (found.cochera.length) {
       newErrors.cocheraId = `La cochera ya está reservada en esas fechas: ${found.cochera.map(describeOverlap).join('; ')}`
+    }
+    // Pendiente de DNI: ocupa las noches (la confirmada, si también hay, tiene prioridad en el mensaje).
+    if (found.dni.length && !found.property.length) {
+      newErrors.checkInDate = `${PENDING_DNI_BLOCKED} (${found.dni.map(describeOverlap).join('; ')})`
+    }
+    if (found.dniCochera.length && !found.cochera.length) {
+      newErrors.cocheraId = `La cochera tiene una reserva pendiente de DNI en esas fechas: no es posible realizar una nueva reserva (${found.dniCochera.map(describeOverlap).join('; ')})`
     }
     if (!data.propertyId) newErrors.propertyId = 'Selecciona una propiedad'
     if (!data.checkInDate) newErrors.checkInDate = 'Fecha de check-in obligatoria'
@@ -681,7 +797,7 @@ function BookingForm() {
       } else if (calc.importe === null || calc.importe === 0) {
         newErrors.importe = importeModo === 'MANUAL' ? 'Ingresá el importe bruto total' : `Ingresá el importe informado por ${channelName}`
       } else if (calc.valorNoches < 0) {
-        newErrors.importe = `El importe no alcanza a cubrir limpieza, servicio${calc.petsIncluded && calc.mascotasValue > 0 ? ' y mascotas' : ''} (${currencySymbol}${money(r2(calc.importe - calc.valorNoches))})`
+        newErrors.importe = `El importe no alcanza a cubrir limpieza, servicio${calc.petsIncluded && calc.mascotasValue > 0 ? ' y mascotas' : ''} (${fmt(shownOf(calc.importe - calc.valorNoches))})`
       }
     }
     // Reservas importadas sin canal / moneda reconocidos: hay que elegirlos.
@@ -714,9 +830,14 @@ function BookingForm() {
       newErrors.senaValue = 'La seña no puede superar el total a pagar'
     }
     if (data.senaRecibida.trim() !== '' && Number.isNaN(Number(data.senaRecibida))) newErrors.senaRecibida = 'Ingresá un importe válido'
-    else if (calc.recibido < 0) newErrors.senaRecibida = 'El importe recibido no puede ser negativo'
-    else if (calc.recibido > calc.totalPagar) newErrors.senaRecibida = 'La seña recibida supera el total a pagar'
-    if (data.channel === 'CAMBIO_DEPTO' && !data.relocatedFrom) newErrors.relocatedFrom = 'Elegí la reserva original del huésped'
+    else if (calc.recibidoIngresado < 0) newErrors.senaRecibida = 'El importe recibido no puede ser negativo'
+    else if (calc.recibidoSinCotizacion) newErrors.senaRecibida = 'Falta la cotización de la reserva para convertir la seña'
+    else if (calc.recibido > calc.totalPagar + 0.005) {
+      newErrors.senaRecibida = `La seña recibida supera el total a pagar${data.senaRecibidaMoneda !== monedaOf(data.currency) ? ` (equivale a ${fmt(disp.recibida)})` : ''}`
+    }
+    if (data.channel === 'CAMBIO_DEPTO' && !data.relocatedFrom) {
+      newErrors.relocatedFrom = 'Elegí la reserva original del huésped o «Sin reserva anterior»'
+    }
     if (num(data.descuento) < 0 || num(data.descuento) > 100) newErrors.descuento = 'El descuento tiene que estar entre 0 y 100%'
     // Huéspedes: al menos un adulto y no más que el máximo configurado en la propiedad.
     if (adults < 1) newErrors.guests = 'Tiene que haber al menos un adulto'
@@ -762,12 +883,22 @@ function BookingForm() {
       window.scrollTo({ top: 0, behavior: 'smooth' })
       return
     }
-    // Al CONFIRMAR, las pendientes superpuestas pierden esas fechas: se cancelan (se avisa antes).
-    const toCancel = data.status === 'CONFIRMADA' ? pendingOverlapsIn(latest) : []
-    if (toCancel.length && !window.confirm(
-      `Al confirmar esta reserva se ${toCancel.length === 1 ? 'cancela 1 reserva pendiente que se superpone' : `cancelan ${toCancel.length} reservas pendientes que se superponen`}:\n\n` +
-      toCancel.map(r => `• ${describeOverlap(r)}`).join('\n') + '\n\n¿Continuar?',
-    )) return
+    // Al CONFIRMAR, las pendientes de seña superpuestas pierden esas fechas: se cancelan.
+    const overlapping = pendingOverlapsIn(latest)
+    const toCancel = data.status === 'CONFIRMADA' ? overlapping : []
+    // Pendientes de seña vigentes en una estadía nueva o cambiada: advertencia antes de reservar
+    // (salvo las que ya se aceptaron en Ver detalle con «Reservar igualmente»).
+    const accepted = new Set(quoteApplies ? handoff?.pendingSenaAccepted ?? [] : [])
+    const warn = availabilityChanged ? overlapping.filter(r => !isPendingExpired(r) && !accepted.has(r.id)) : []
+    if (warn.length || toCancel.length) {
+      setSaveDialog({ warn, toCancel })
+      return
+    }
+    await save([])
+  }
+
+  // Segundo paso del guardado (después de la advertencia, si hubo). toCancel: pendientes que se cancelan.
+  const save = async (toCancel: Reservation[]) => {
     // Cambio de Depto: la reserva original se cancela en este mismo guardado.
     const relocating = relocationOriginal && relocationOriginal.status !== 'CANCELADA' ? relocationOriginal : null
     if (relocating && !window.confirm(
@@ -822,7 +953,7 @@ function BookingForm() {
         condition: data.channel === 'BOOKING' ? data.condition : '',
         relocatedFrom: relocatedFromId,
         importeModo,
-        importeTotal: customAmount ? calc.importe : null,
+        importeTotal: customAmount && calc.importe != null ? r4(calc.importe) : null,
         nights: calc.nights,
         valorNoches: calc.valorNoches,
         mascotasEnabled: data.mascotasEnabled,
@@ -841,6 +972,11 @@ function BookingForm() {
         senaPct: num(data.senaPct),
         senaValue: calc.senaValue,
         senaRecibida: calc.recibido,
+        senaRecibidaMoneda: data.senaRecibidaMoneda,
+        senaRecibidaMonto: calc.recibidoIngresado,
+        senaRecibidaCotizacion: data.senaRecibidaMoneda === 'ARS' ? calc.recibidoRate : null,
+        // Importes en USD (la base); en pesos se muestran con la cotización del día.
+        montosEnUsd: true,
         restante: calc.restante,
         garantia: calc.garantia,
         exchangeRate,
@@ -881,7 +1017,6 @@ function BookingForm() {
     </div>
   )
   const rateText = (r: number) => `USD 1 = ARS ${r.toLocaleString('es-AR', { maximumFractionDigits: 2 })}`
-  const amountsText = (a: BookingAmounts) => `${currencySymbol}${money(sumOf(a))}`
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -1054,11 +1189,19 @@ function BookingForm() {
                   </ul>
                 </div>
               )}
+              {overlaps.dni.length > 0 && !overlaps.property.length && !errors.checkInDate && (
+                <div id="pendingDniBlock" className="mt-4 rounded-md border border-orange-200 bg-orange-50 p-3 text-sm text-orange-900">
+                  <p className="font-medium">{PENDING_DNI_BLOCKED}</p>
+                  <ul className="mt-1 list-disc pl-5">
+                    {overlaps.dni.map(r => <li key={r.id}>{describeOverlap(r)}</li>)}
+                  </ul>
+                </div>
+              )}
               {pendingOverlaps.length > 0 && data.status !== 'CANCELADA' && (
                 <div className="mt-4 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
                   <p className="font-medium">
                     Hay {pendingOverlaps.length} reserva{pendingOverlaps.length === 1 ? '' : 's'} pendiente{pendingOverlaps.length === 1 ? '' : 's'} en esas fechas{data.cocheraEnabled ? ' (alojamiento o cochera)' : ''}
-                    (no ocupan las noches hasta confirmarse):
+                    (las de seña no ocupan las noches: se puede reservar, con aviso al guardar):
                   </p>
                   <ul className="mt-1 list-disc pl-5">
                     {pendingOverlaps.map(r => <li key={r.id}>{describeOverlap(r)}</li>)}
@@ -1166,9 +1309,11 @@ function BookingForm() {
                         <option value="">Cocheras</option>
                         {cocheras.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                       </select>
-                      {(errors.cocheraId || overlaps.cochera.length > 0) && (
+                      {(errors.cocheraId || overlaps.cochera.length > 0 || overlaps.dniCochera.length > 0) && (
                         <p className="mt-2 text-sm text-red-600">
-                          {errors.cocheraId || `Ya está reservada en esas fechas: ${overlaps.cochera.map(describeOverlap).join('; ')}`}
+                          {errors.cocheraId || (overlaps.cochera.length
+                            ? `Ya está reservada en esas fechas: ${overlaps.cochera.map(describeOverlap).join('; ')}`
+                            : `Tiene una reserva pendiente de DNI en esas fechas: ${overlaps.dniCochera.map(describeOverlap).join('; ')}`)}
                         </p>
                       )}
                     </div>
@@ -1177,7 +1322,7 @@ function BookingForm() {
 
               {data.cocheraEnabled && calc.cocheraValue > 0 && (
                 <p className="mt-2 text-xs text-gray-500">
-                  Valor de la cochera para la estadía: {currencySymbol}{money(calc.cocheraValue)} · se cobra aparte, no suma al total de la reserva.
+                  Valor de la cochera para la estadía: {fmt(disp.cocheraValue)} · se cobra aparte, no suma al total de la reserva.
                 </p>
               )}
             </div>
@@ -1236,26 +1381,34 @@ function BookingForm() {
               {data.channel === 'CAMBIO_DEPTO' && (
                 <div className="mt-4 rounded-md border border-indigo-100 bg-indigo-50/50 p-4">
                   <label htmlFor="relocatedFrom" className="block text-sm font-medium text-gray-700">Reserva original *</label>
-                  <select
-                    id="relocatedFrom"
-                    name="relocatedFrom"
-                    value={data.relocatedFrom}
-                    onChange={e => chooseRelocation(e.target.value)}
-                    disabled={relocationLocked}
-                    className={`mt-1 ${inputClass('relocatedFrom')} disabled:bg-gray-100 disabled:cursor-not-allowed`}
-                  >
-                    <option value="">Elegí la reserva de la que viene el huésped</option>
-                    {relocationCandidates.map(r => <option key={r.id} value={r.id}>{relocationLabel(r)}</option>)}
-                  </select>
+                  <div className="mt-1">
+                    <SearchSelect
+                      value={data.relocatedFrom}
+                      onChange={chooseRelocation}
+                      groups={relocationGroups}
+                      emptyLabel="Elegí la reserva de la que viene el huésped"
+                      emptySelectable={false}
+                      searchPlaceholder="Buscar por nombre, apellido, DNI o número de reserva…"
+                      disabled={relocationLocked}
+                      textClass="text-sm"
+                      buttonProps={{ id: 'relocatedFrom' }}
+                      className={`${inputClass('relocatedFrom')} border bg-white px-3 py-2 disabled:bg-gray-100 disabled:cursor-not-allowed`}
+                    />
+                  </div>
                   {errors.relocatedFrom ? (
                     <p className="mt-2 text-sm text-red-600">{errors.relocatedFrom}</p>
+                  ) : withoutPrevious ? (
+                    <p className="mt-1 text-xs text-gray-500">
+                      Sin reserva anterior: la reserva de la que viene el huésped no está cargada en el sistema.
+                      Completá los datos del huésped y lo recibido; no se cancela ninguna reserva. El precio se calcula como Directa.
+                    </p>
                   ) : relocationLocked ? (
                     <p className="mt-1 text-xs text-gray-500">Reubicación ya registrada: la reserva original quedó cancelada.</p>
                   ) : relocationOriginal ? (
                     <p className="mt-1 text-xs text-gray-500">
                       Al guardar, la reserva original se cancela con una nota de reubicación y libera sus fechas.
                       Se copiaron los datos del huésped, la estadía y lo recibido
-                      ({relocationOriginal.currency === 'PESOS' ? '$' : 'US$'}{money(receivedOf(relocationOriginal))}). El precio se calcula como Directa.
+                      ({formatAmount(bookingDisplay(relocationOriginal, liveRate), bookingDisplay(relocationOriginal, liveRate).recibida)}). El precio se calcula como Directa.
                     </p>
                   ) : (
                     <p className="mt-1 text-xs text-gray-500">Reubicación de un huésped a otro departamento. El precio se calcula como Directa.</p>
@@ -1265,14 +1418,13 @@ function BookingForm() {
 
               {/* Cotización de la moneda elegida (la que queda registrada en la reserva). */}
               <p className="mt-2 text-xs text-gray-500">
-                {data.currency === 'PESOS'
-                  ? exchangeRate
-                    ? <>Moneda: pesos argentinos · Conversión de cargos: <b className="text-gray-700">ARS {formatRate(exchangeRate)} por USD</b>
-                        {exchangeRateBasis ? ` (${exchangeRateBasis})` : ''}
-                        {keepOriginal ? ' · la de la reserva'
-                          : useQuoted ? ` · cotización del ${quoteDate(handoff!.quotedAt)}`
-                            : currentRate ? ' · cotización vigente' : ' · no se pudo obtener la vigente: se usa la de la cotización'}.</>
-                    : 'Falta la cotización del dólar para pasar los importes a pesos.'
+                {pesos
+                  ? displayRate
+                    ? <>Pesos con la cotización <b className="text-gray-700">USD 1 = ARS {formatRate(displayRate)}</b>
+                        {useQuoted ? ` (${handoff!.rateBasis ?? 'cotización'} del ${quoteDate(handoff!.quotedAt)})`
+                          : rateInfo && currentRate ? ` (${rateBasis(rateInfo)}, de hoy)` : ' (de la cotización)'}.
+                        {' '}La reserva se guarda en dólares: si cambia el dólar, cambia el valor en pesos.</>
+                    : 'Falta la cotización del dólar para mostrar los importes en pesos.'
                   : currencyRate
                     ? <>Cotización: <b className="text-gray-700">USD 1 = ARS {formatRate(currencyRate.rate)}</b>
                         {currencyRate.basis ? ` · ${currencyRate.basis}` : ''}
@@ -1297,7 +1449,7 @@ function BookingForm() {
                 <div className="mt-4 rounded-md border border-indigo-100 bg-indigo-50/50 p-4 md:max-w-xl">
                   <label htmlFor="importe" className="block text-sm font-medium text-gray-700">
                     {importeModo === 'MANUAL' ? 'Importe bruto total manual' : `Importe total informado por ${channelName}`}
-                    {' '}({data.currency === 'PESOS' ? 'ARS' : 'US$'})
+                    {' '}({disp.rate ? 'ARS' : 'US$'})
                   </label>
                   <input
                     type="number"
@@ -1305,13 +1457,18 @@ function BookingForm() {
                     step="0.01"
                     id="importe"
                     name="importe"
-                    value={data.importe ?? (calc.autoBruto ?? '')}
+                    value={importeText ?? (calc.importe != null ? shownOf(calc.importe) : '')}
                     readOnly={!canEditImporte}
                     onChange={e => {
                       const value = e.target.value
-                      setData(prev => ({ ...prev, importe: value, senaManual: '' }))
+                      // Se escribe en la moneda de la reserva; se guarda en USD (pesos ÷ cotización).
+                      const typed = value.trim() === '' ? NaN : Number(value)
+                      const usd = Number.isNaN(typed) ? NaN : disp.rate ? typed / disp.rate : typed
+                      setImporteText(value)
+                      setData(prev => ({ ...prev, importe: usd, senaManual: '' }))
                       setErrors(prev => ({ ...prev, importe: '' }))
                     }}
+                    onBlur={() => setImporteText(null)}
                     className={`mt-1 ${inputClass('importe')} ${canEditImporte ? '' : 'bg-gray-100 cursor-not-allowed'}`}
                   />
                   {errors.importe ? (
@@ -1329,7 +1486,7 @@ function BookingForm() {
                 </div>
               )}
 
-              {!customAmount && priceChanged && quotedAmounts && nowAmounts && currentLines && (
+              {!customAmount && priceChanged && currentLines && (
                 <fieldset className="mt-6 rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
                   <legend className="px-1 font-medium">El precio cambió desde la cotización. Elegí cuál aplicar:</legend>
                   <label className="mt-1 flex items-start gap-2">
@@ -1337,7 +1494,7 @@ function BookingForm() {
                       className="mt-0.5 h-4 w-4 border-gray-300 text-indigo-600 focus:ring-indigo-500" />
                     <span>
                       <b>Cotizado</b> ({quoteDate(handoff!.quotedAt)}): USD {money(handoff!.usd.total)}
-                      {data.currency === 'PESOS' && handoff!.usdArs ? ` · ${amountsText(quotedAmounts)} (${rateText(handoff!.usdArs)})` : ''}
+                      {pesos && handoff!.usdArs ? ` · $${money(Math.round(handoff!.usd.total * handoff!.usdArs))} (${rateText(handoff!.usdArs)})` : ''}
                     </span>
                   </label>
                   <label className="mt-2 flex items-start gap-2">
@@ -1345,7 +1502,7 @@ function BookingForm() {
                       className="mt-0.5 h-4 w-4 border-gray-300 text-indigo-600 focus:ring-indigo-500" />
                     <span>
                       <b>Actual</b>: USD {money(currentLines.total)}
-                      {data.currency === 'PESOS' && liveRate ? ` · ${amountsText(nowAmounts)} (${rateText(liveRate)})` : ''}
+                      {pesos && liveRate ? ` · $${money(Math.round(currentLines.total * liveRate))} (${rateText(liveRate)})` : ''}
                     </span>
                   </label>
                 </fieldset>
@@ -1364,7 +1521,7 @@ function BookingForm() {
                     type="text"
                     id="valorNoches"
                     readOnly
-                    value={`${currencySymbol}${money(calc.valorNoches)}`}
+                    value={fmt(disp.valorNoches)}
                     className={`mt-1 ${inputClass('valorNoches')} bg-gray-50 cursor-default`}
                   />
                   {errors.valorNoches ? (
@@ -1375,7 +1532,7 @@ function BookingForm() {
                       {calc.petsIncluded && calc.mascotasValue > 0 ? ' − mascotas' : ''}.
                     </p>
                   ) : keepOriginal ? (
-                    <p className="mt-1 text-xs text-gray-500">Importes con los que se hizo la reserva. Se recalculan si cambiás la propiedad, las fechas, mascotas o moneda.</p>
+                    <p className="mt-1 text-xs text-gray-500">Importes con los que se hizo la reserva. En dólares; se recalculan si cambiás la propiedad, las fechas o las mascotas.</p>
                   ) : useQuoted ? (
                     <p className="mt-1 text-xs text-gray-500">Precio de la cotización (tarifas del calendario en USD, con los planes de tarifa).</p>
                   ) : (
@@ -1442,7 +1599,7 @@ function BookingForm() {
                       <div>
                         <p className="block text-xs text-gray-500">Valor por mascota</p>
                         <div className="mt-1 block w-full rounded-md border border-gray-200 bg-gray-50 px-3 py-2 sm:text-sm text-gray-900">
-                          {petsQty > 0 && baseAmounts ? `${currencySymbol}${money(r2(calc.mascotasValue / petsQty))}` : '—'}
+                          {petsQty > 0 && baseAmounts ? fmt(disp.rate ? Math.round(disp.mascotasValue / petsQty) : r2(disp.mascotasValue / petsQty)) : '—'}
                         </div>
                       </div>
                     </div>
@@ -1468,20 +1625,20 @@ function BookingForm() {
                 <h4 className="text-base font-semibold text-gray-900">Desglose de la reserva</h4>
                 <dl className="mt-2 max-w-xl text-sm">
                   {([
-                    [calc.descuentoAmount > 0 ? `Valor noches (descuento ${calc.descuentoPct.toLocaleString('es-AR')}%)` : 'Valor noches', r2(calc.valorNoches - calc.descuentoAmount), false],
-                    ...(calc.limpiezaValue != null && calc.servicioValue != null
-                      ? [['Limpieza', calc.limpiezaValue, false], ['Servicio check-in/out', calc.servicioValue, false]]
-                      : [['Limpieza y servicio', calc.cargos, false]]),
-                    ...(calc.petsIncluded && calc.mascotasValue > 0 ? [['Mascotas (incluidas)', calc.mascotasValue, false]] : []),
-                    [`Total BRUTO (antes del descuento)${importeModo === 'PLATAFORMA' ? ` · ${channelName}` : importeModo === 'MANUAL' ? ' · manual' : ''}`, calc.totalBruto, true],
-                    [`Descuento ya aplicado a noches (${calc.descuentoPct.toLocaleString('es-AR')}%)`, -calc.descuentoAmount, false],
-                    ['Total NETO (con descuento)', calc.totalNeto, true],
-                    ...(calc.mascotasExtra > 0 ? [[`Extra mascotas (${channelName})`, calc.mascotasExtra, false]] : []),
-                    ['Total a pagar', calc.totalPagar, true],
+                    [calc.descuentoAmount > 0 ? `Valor noches (descuento ${calc.descuentoPct.toLocaleString('es-AR')}%)` : 'Valor noches', disp.nochesNetas, false],
+                    ...(disp.limpiezaValue != null && disp.servicioValue != null
+                      ? [['Limpieza', disp.limpiezaValue, false], ['Servicio check-in/out', disp.servicioValue, false]]
+                      : [['Limpieza y servicio', disp.cargos, false]]),
+                    ...(disp.mascotasIncluidas > 0 ? [['Mascotas (incluidas)', disp.mascotasIncluidas, false]] : []),
+                    [`Total BRUTO (antes del descuento)${importeModo === 'PLATAFORMA' ? ` · ${channelName}` : importeModo === 'MANUAL' ? ' · manual' : ''}`, disp.bruto, true],
+                    [`Descuento ya aplicado a noches (${calc.descuentoPct.toLocaleString('es-AR')}%)`, -disp.descuento, false],
+                    ['Total NETO (con descuento)', disp.neto, true],
+                    ...(disp.mascotasExtra > 0 ? [[`Extra mascotas (${channelName})`, disp.mascotasExtra, false]] : []),
+                    ['Total a pagar', disp.pagar, true],
                   ] as [string, number, boolean][]).map(([label, value, strong]) => (
                     <div key={label} className={`flex justify-between gap-4 border-b border-gray-100 py-2 ${strong ? 'font-semibold text-gray-900' : 'text-gray-700'}`}>
                       <dt>{label}</dt>
-                      <dd className="whitespace-nowrap">{value < 0 ? '− ' : ''}{currencySymbol}{money(Math.abs(value))}</dd>
+                      <dd className="whitespace-nowrap">{fmt(value)}</dd>
                     </div>
                   ))}
                 </dl>
@@ -1491,14 +1648,20 @@ function BookingForm() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-6 border-t border-gray-100 pt-6">
                 <div className="rounded-lg border border-indigo-100 bg-indigo-50 p-4">
                   <p className="text-sm text-gray-600">Total a pagar por el huésped</p>
-                  <p className="mt-1 text-3xl font-bold text-indigo-700">{currencySymbol}{money(calc.totalPagar)}</p>
-                  {data.currency !== 'PESOS' && currencyRate && calc.totalPagar > 0 && (
+                  <p id="totalPagarShown" className="mt-1 text-3xl font-bold text-indigo-700">{fmt(disp.pagar)}</p>
+                  {disp.rate ? (
+                    calc.totalPagar > 0 && (
+                      <p className="mt-1 text-sm text-gray-600">
+                        Base US${money(r2(calc.totalPagar))} · en pesos con la cotización de hoy (${formatRate(disp.rate)}): cambia con el dólar.
+                      </p>
+                    )
+                  ) : currencyRate && calc.totalPagar > 0 && (
                     <p className="mt-1 text-sm text-gray-600">Equivalente ARS ${Math.round(calc.totalPagar * currencyRate.rate).toLocaleString('es-AR')}</p>
                   )}
                 </div>
                 <ReadonlyField
                   label="Garantía reembolsable"
-                  value={`${currencySymbol}${money(calc.garantia)}`}
+                  value={fmt(disp.garantia)}
                   hint="Aparte: no suma al total."
                 />
               </div>
@@ -1544,33 +1707,66 @@ function BookingForm() {
                 <div>
                   <ReadonlyField
                     label={`Valor de la seña (${currencySymbol})`}
-                    value={`${currencySymbol}${money(calc.senaValue)}`}
+                    value={fmt(disp.senaValue)}
                     hint={senaWaived ? 'Sin seña: no se exige seña. Lo ya recibido se conserva.'
-                      : data.senaManual !== '' ? 'Importe registrado en la reserva. Cambiando el % se vuelve a calcular.'
+                      : calc.senaManualActive ? 'Importe registrado en la reserva. Cambiando el % se vuelve a calcular.'
                         : 'Redondeado hacia arriba.'}
                   />
                   {errors.senaValue && <p className="mt-2 text-sm text-red-600">{errors.senaValue}</p>}
                 </div>
                 <div>
-                  <label htmlFor="senaRecibida" className="block text-sm font-medium text-gray-700">Seña recibida ({currencySymbol})</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="any"
-                    id="senaRecibida"
-                    name="senaRecibida"
-                    value={data.senaRecibida}
-                    onChange={handleChange}
-                    onFocus={e => e.target.select()}
-                    onBlur={() => { if (data.senaRecibida.trim() === '') setData(prev => ({ ...prev, senaRecibida: '0' })) }}
-                    placeholder="0"
-                    className={`mt-1 ${inputClass('senaRecibida')}`}
-                  />
+                  <label htmlFor="senaRecibida" className="block text-sm font-medium text-gray-700">
+                    Seña recibida ({data.senaRecibidaMoneda === 'ARS' ? '$' : 'US$'})
+                  </label>
+                  <div className="mt-1 flex items-stretch gap-2">
+                    {/* La seña casi siempre se recibe en pesos (por defecto); a veces en dólares. */}
+                    <div id="senaRecibidaMoneda" role="group" aria-label="Moneda de la seña recibida"
+                      className="inline-flex shrink-0 overflow-hidden rounded-md border border-gray-300 text-sm font-medium">
+                      {([['ARS', '$', 'Pesos'], ['USD', 'US$', 'Dólares']] as const).map(([m, label, title]) => (
+                        <button
+                          key={m}
+                          type="button"
+                          data-moneda={m}
+                          title={`Seña recibida en ${title.toLowerCase()}`}
+                          aria-pressed={data.senaRecibidaMoneda === m}
+                          onClick={() => {
+                            setData(prev => ({ ...prev, senaRecibidaMoneda: m }))
+                            setErrors(prev => ({ ...prev, senaRecibida: '' }))
+                          }}
+                          className={`px-2.5 ${data.senaRecibidaMoneda === m ? 'bg-indigo-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      id="senaRecibida"
+                      name="senaRecibida"
+                      value={data.senaRecibida}
+                      onChange={handleChange}
+                      onFocus={e => e.target.select()}
+                      onBlur={() => { if (data.senaRecibida.trim() === '') setData(prev => ({ ...prev, senaRecibida: '0' })) }}
+                      placeholder="0"
+                      className={`min-w-0 flex-1 ${inputClass('senaRecibida')}`}
+                    />
+                  </div>
                   {errors.senaRecibida
                     ? <p className="mt-2 text-sm text-red-600">{errors.senaRecibida}</p>
-                    : <p className="mt-1 text-xs text-gray-500">Dinero efectivamente recibido.</p>}
+                    : calc.recibidoSinCotizacion && calc.recibidoIngresado > 0
+                      ? <p className="mt-1 text-xs text-amber-700">Falta la cotización de la reserva para convertir la seña.</p>
+                    : data.senaRecibidaMoneda !== monedaOf(data.currency) && calc.recibidoIngresado > 0
+                      ? (
+                        <p id="senaRecibidaEquivalente" className="mt-1 text-xs text-gray-500">
+                          Equivale a US${money(r2(calc.recibido))}{calc.recibidoRate && calc.recibidoRate !== 1 ? ` (cotización $${formatRate(calc.recibidoRate)})` : ''}
+                          {disp.rate ? ` = ${fmt(disp.recibida)} hoy` : ''}.
+                        </p>
+                      )
+                      : <p className="mt-1 text-xs text-gray-500">Dinero efectivamente recibido.</p>}
                 </div>
-                <ReadonlyField label="Restante" value={`${currencySymbol}${money(calc.restante)}`} hint="Total a pagar − seña recibida." />
+                <ReadonlyField label="Restante" value={fmt(disp.restante)} hint="Total a pagar − seña recibida." />
               </div>
 
               {/* Estado de la reserva */}
@@ -1766,6 +1962,29 @@ function BookingForm() {
             </button>
           </div>
         </form>
+        {saveDialog && (
+          <ConfirmDialog
+            title={saveDialog.warn.length ? PENDING_SENA_WARNING
+              : `Al confirmar esta reserva se ${saveDialog.toCancel.length === 1 ? 'cancela 1 reserva pendiente que se superpone' : `cancelan ${saveDialog.toCancel.length} reservas pendientes que se superponen`}. ¿Desea continuar?`}
+            confirmLabel={saveDialog.warn.length ? 'Reservar igualmente' : 'Continuar'}
+            onCancel={() => setSaveDialog(null)}
+            onConfirm={() => { const { toCancel } = saveDialog; setSaveDialog(null); void save(toCancel) }}
+          >
+            {saveDialog.warn.length > 0 && (
+              <ul className="list-disc pl-5">{saveDialog.warn.map(r => <li key={r.id}>{describeOverlap(r)}</li>)}</ul>
+            )}
+            {saveDialog.toCancel.length > 0 && (
+              <>
+                {saveDialog.warn.length > 0 && (
+                  <p className="mt-2 font-medium">
+                    Al guardarla como Confirmada, {saveDialog.toCancel.length === 1 ? 'se cancela esta pendiente' : 'se cancelan estas pendientes'}:
+                  </p>
+                )}
+                <ul className="mt-1 list-disc pl-5">{saveDialog.toCancel.map(r => <li key={r.id}>{describeOverlap(r)}</li>)}</ul>
+              </>
+            )}
+          </ConfirmDialog>
+        )}
       </div>
     </div>
   )

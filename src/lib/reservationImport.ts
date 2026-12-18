@@ -18,7 +18,7 @@
 import { emptyProperty, normalize } from './propertyImport'
 import type { Property } from './properties'
 import { addDays, dateKey, getEntry, isEntryAvailable, type RatesMap } from './rates'
-import { calcNights, roundUp, SENA_PCT_DEFAULT, senaRoundingBase, type ImporteModo, type PendienteDe, type Reservation, type ReservationStatus } from './reservations'
+import { calcNights, isSinSenaChannel, roundUp, SENA_PCT_DEFAULT, senaRoundingBase, type ImporteModo, type PendienteDe, type Reservation, type ReservationStatus } from './reservations'
 import type { SheetTable } from './sheetFile'
 
 /** Valor de la vinculación que crea una cochera nueva con el nombre del archivo. */
@@ -498,7 +498,8 @@ export function buildReservationImport(
       hasAttachment: false,
       attachmentName: '',
       dniException: false,
-      senaException: false,
+      // Airbnb: sin seña (regla del cliente, 18/12/2026).
+      senaException: isSinSenaChannel(channel),
       hasPaymentProof: false,
       paymentProofName: '',
       hasVideo: false,
@@ -520,8 +521,8 @@ export function buildReservationImport(
       servicioValue: null,
       ...amountsFor(channel, p.valor, extra),
       // Seña: el porcentaje predeterminado (20 %) sobre el total a pagar; lo recibido arranca en 0.
-      senaPct: SENA_PCT_DEFAULT,
-      senaValue: roundUp(((p.valor ?? 0) + extra) * SENA_PCT_DEFAULT / 100, senaRoundingBase(p.currency)),
+      senaPct: isSinSenaChannel(channel) ? 0 : SENA_PCT_DEFAULT,
+      senaValue: isSinSenaChannel(channel) ? 0 : roundUp(((p.valor ?? 0) + extra) * SENA_PCT_DEFAULT / 100, senaRoundingBase(p.currency)),
       senaRecibida: 0,
       createdAt: now.toISOString(),
     }

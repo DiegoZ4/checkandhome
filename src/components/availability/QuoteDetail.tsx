@@ -9,6 +9,7 @@ import { copyText } from '@/lib/reservationSummary'
 import { saveQuoteHandoff } from '@/lib/quoteHandoff'
 import { canCurrent } from '@/lib/permissions'
 import { AMENITIES, type Property } from '@/lib/properties'
+import CopyPropertyInfoButton from '@/components/CopyPropertyInfoButton'
 import { formatUnit, pendingKindOf, pendingOf, quoteStay, type AvailabilityData, type NightIssue, type StayRequest, type Unit } from '@/lib/availability'
 import { PENDING_DNI_BLOCKED, PENDING_SENA_WARNING, SENA_PCT_DEFAULT, type Reservation } from '@/lib/reservations'
 import ConfirmDialog from '@/components/ConfirmDialog'
@@ -181,6 +182,8 @@ export default function QuoteDetail({ property: p, request, data, unit, onUnit, 
           )}
           {facts.length > 0 && <p className="mt-4 text-sm font-semibold text-gray-900">{facts.join(' · ')}</p>}
           {amenities.length > 0 && <p className="mt-1 text-sm text-gray-600">{amenities.join(' · ')}</p>}
+          {/* Mensaje para WhatsApp con el enlace a la ficha pública de la propiedad. */}
+          <CopyPropertyInfoButton property={p} className="mt-4 w-full" />
           {p.description && <p className="mt-3 text-sm text-gray-600 whitespace-pre-line">{p.description}</p>}
         </section>
 

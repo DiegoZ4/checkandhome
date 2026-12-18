@@ -41,6 +41,7 @@ import {
   DOC_TYPES,
   SENA_OPTIONS,
   SENA_PCT_DEFAULT,
+  isSinSenaChannel,
   BOOKING_STATUS_OPTIONS,
   missingDocuments,
   missingDocumentsText,
@@ -139,6 +140,7 @@ function BookingForm() {
     importeModo: ImporteModo; importeTotal: number | null
     channel: string; senaException: boolean; totalPagar: number
     received: { moneda: SenaMoneda; amount: number; usd: number; rate: number | null }
+    extras: { moneda: SenaMoneda; amount: number; usd: number; rate: number | null; basis: string | null }
     status: string; hasAttachment: boolean; hasPaymentProof: boolean; dniException: boolean
     pendienteDe: PendienteDe | null; cocheraId: string
   } | null>(null)
@@ -193,6 +195,11 @@ function BookingForm() {
     senaRecibida: '0',
     // Moneda en que se recibió la seña: pesos por defecto (pocas veces dólares).
     senaRecibidaMoneda: SENA_MONEDA_DEFAULT as SenaMoneda,
+    // Extras manuales del desglose: importe como se ingresa ('' = sin extra), su moneda
+    // (null = la de la reserva, hasta que se carga un importe) y la descripción.
+    extrasMonto: '',
+    extrasMoneda: null as SenaMoneda | null,
+    extrasDescripcion: '',
     status: 'PENDIENTE',
     // Pendiente de seña (por defecto) o de DNI.
     pendienteDe: 'SENA' as PendienteDe,
@@ -285,6 +292,9 @@ function BookingForm() {
         ? String(usd.senaValue) : '',
       senaRecibida: String(received.amount),
       senaRecibidaMoneda: received.moneda,
+      extrasMonto: (found.extrasValue ?? 0) > 0 ? String(found.extrasMonto ?? found.extrasValue) : '',
+      extrasMoneda: (found.extrasValue ?? 0) > 0 ? found.extrasMoneda ?? 'USD' : null,
+      extrasDescripcion: found.extrasDescripcion ?? '',
       status: found.status,
       pendienteDe: found.pendienteDe ?? 'SENA',
       pendingExpiresAt: found.pendingExpiresAt || '',
@@ -331,6 +341,14 @@ function BookingForm() {
       totalPagar: usd.pagar,
       // Seña recibida: si no se cambia, se conserva su conversión a USD (la del día en que se cargó).
       received: { moneda: received.moneda, amount: received.amount, usd: usd.recibida, rate: found.senaRecibidaCotizacion ?? null },
+      // Extras: igual que la seña recibida, se conserva la conversión mientras no cambien.
+      extras: {
+        moneda: found.extrasMoneda ?? 'USD',
+        amount: found.extrasMonto ?? found.extrasValue ?? 0,
+        usd: usd.extras,
+        rate: found.extrasCotizacion ?? null,
+        basis: found.extrasCotizacionBasis ?? null,
+      },
       status: found.status,
       hasAttachment: found.hasAttachment,
       hasPaymentProof: found.hasPaymentProof,
@@ -360,21 +378,26 @@ function BookingForm() {
   // Una autorización ya dada por un Admin se respeta al editar.
   const dniWaived = data.dniException && (canWaiveDni || !!original?.dniException)
 
-  // Documentación para confirmar: DNI del titular y comprobante de pago de esta reserva.
-  // Hasta definir si el comprobante de Airbnb reemplaza al de pago, se piden los dos.
-  const docsMissing = missingDocuments({ hasAttachment, dniException: dniWaived, hasPaymentProof })
+  // Airbnb (regla del cliente, 18/12/2026): sin seña y sin comprobante de pago para confirmar.
+  const isAirbnb = isSinSenaChannel(data.channel)
+
+  // Documentación para confirmar: DNI del titular y comprobante de pago de esta reserva
+  // (en Airbnb, sólo el DNI).
+  const docsMissing = missingDocuments({ hasAttachment, dniException: dniWaived, hasPaymentProof, channel: data.channel })
   const docsMissingBefore = original ? missingDocuments(original) : []
-  // Confirmada sólo con los dos (una ya confirmada sigue, si no se le quitó un archivo).
+  // Confirmada sólo con lo requerido (una ya confirmada sigue, si no se le quitó un archivo).
   const confirmAllowed = docsMissing.length === 0 ||
     (original?.status === 'CONFIRMADA' && docsMissing.every(d => docsMissingBefore.includes(d)))
   // Pendiente sugerida: si falta el comprobante (o faltan los dos), de seña; si sólo el DNI, de DNI.
-  const suggestedPending: PendienteDe = docsMissing.includes('COMPROBANTE') || !docsMissing.length ? 'SENA' : 'DNI'
+  // En Airbnb no hay seña: de DNI.
+  const suggestedPending: PendienteDe = isAirbnb ? 'DNI'
+    : docsMissing.includes('COMPROBANTE') || !docsMissing.length ? 'SENA' : 'DNI'
 
-  // Seña en todos los canales (20 % por defecto). «Sin seña»: en Airbnb lo marca cualquiera;
-  // en los demás, sólo un Admin (si ya estaba autorizada en el mismo canal, se respeta).
+  // Seña (20 % por defecto) en todos los canales menos Airbnb, que va siempre sin seña. «Sin seña»
+  // en los demás: sólo un Admin (si ya estaba autorizada en el mismo canal, se respeta).
   const senaWaiverAllowed = canWaiveSena(adminUser ? 'admin' : null, data.channel)
   const senaWaiverKept = !!original?.senaException && original.channel === data.channel
-  const senaWaived = data.senaException && (senaWaiverAllowed || senaWaiverKept)
+  const senaWaived = isAirbnb || (data.senaException && (senaWaiverAllowed || senaWaiverKept))
 
   // Buscador de propiedad (combobox): mientras está abierto se muestra el texto buscado,
   // cerrado muestra el nombre de la propiedad seleccionada.
@@ -404,8 +427,10 @@ function BookingForm() {
       ...(name === 'channel' && value !== 'CAMBIO_DEPTO' ? { relocatedFrom: '' } : {}),
       // Otro canal: el importe vuelve a calcularse (otra modalidad u otra plataforma).
       ...(name === 'channel' && value !== prev.channel ? { importeManual: false, importe: null } : {}),
-      // Entrar o salir de Airbnb: «Sin seña» se vuelve a decidir (cambia quién lo autoriza).
+      // Entrar o salir de Airbnb: «Sin seña» se vuelve a decidir (Airbnb va siempre sin seña).
       ...(name === 'channel' && value !== prev.channel && (value === 'AIRBNB' || prev.channel === 'AIRBNB') ? { senaException: false } : {}),
+      // Airbnb no tiene seña: una pendiente de seña pasa a pendiente de DNI.
+      ...(name === 'channel' && isSinSenaChannel(value) && prev.status === 'PENDIENTE' && prev.pendienteDe === 'SENA' ? { pendienteDe: 'DNI' as PendienteDe } : {}),
       // Otro porcentaje u otra moneda: la seña vuelve a calcularse.
       ...(name === 'senaPct' || name === 'currency' ? { senaManual: '' } : {}),
       // El check-out tiene que ser al menos un día después del check-in.
@@ -564,6 +589,10 @@ function BookingForm() {
   // Cotización para pasar a USD la seña recibida en pesos (la de hoy): en pesos, la que se usa
   // para mostrar; en dólar oficial / blue, ese dólar de hoy.
   const receiptRate = pesos ? displayRate : currencyQuote(data.currency, rateInfo)?.rate ?? currencyRate?.rate ?? null
+  // Su criterio (para registrar el tipo de cambio aplicado a los extras).
+  const receiptBasis = pesos
+    ? (useQuoted ? handoff!.rateBasis ?? null : rateInfo ? rateBasis(rateInfo) : handoff?.rateBasis ?? null)
+    : currencyQuote(data.currency, rateInfo)?.basis ?? currencyRate?.basis ?? null
 
   const calc = useMemo(() => {
     const nights = calcNights(data.checkInDate, data.checkOutDate)
@@ -571,6 +600,25 @@ function BookingForm() {
     // Mascotas: incluidas en el importe (Directa, Cambio de Depto, Airbnb) o aparte (Booking).
     const petsIncluded = petsIncludedIn(data.channel)
     const petsInBruto = petsIncluded ? a.mascotasValue : 0
+
+    // Extras manuales: suman al Total BRUTO (fuera del importe manual / de plataforma y sin
+    // descuento). En pesos se pasan a USD con la cotización centralizada que corresponde a la
+    // reserva (pesos: la de la reserva; dólar oficial: promedio; blue: venta), la del día en que
+    // se cargan. Mientras no cambien el importe, su moneda ni la de la reserva, se conserva la
+    // conversión guardada (no se recalcula con la cotización de hoy). null = falta la cotización.
+    const extrasMoneda = data.extrasMoneda ?? monedaOf(data.currency)
+    const extrasIngresado = data.extrasMonto.trim() === '' ? 0 : Number(data.extrasMonto)
+    const extrasValido = Number.isFinite(extrasIngresado) && extrasIngresado >= 0
+    const sameExtras = !!original && original.extras.moneda === extrasMoneda &&
+      Math.abs(original.extras.amount - extrasIngresado) < 0.005 &&
+      (extrasMoneda === 'USD' || original.currency === data.currency)
+    const extrasRate = extrasMoneda === 'USD' ? 1 : sameExtras ? original!.extras.rate : receiptRate
+    const extrasBasis = extrasMoneda === 'USD' ? null : sameExtras ? original!.extras.basis : receiptBasis
+    const extrasConv = !extrasValido ? 0 : sameExtras ? original!.extras.usd
+      : extrasMoneda === 'USD' || extrasIngresado === 0 ? extrasIngresado
+        : extrasRate ? r4(extrasIngresado / extrasRate) : null
+    const extras = extrasConv ?? 0
+    const extrasSinCotizacion = extrasConv === null
 
     // Importe bruto del cálculo automático (precarga del manual / de la plataforma).
     const autoBruto = amounts ? r2(amounts.valorNoches + amounts.cargos + (petsIncluded ? amounts.mascotasValue : 0)) : null
@@ -587,7 +635,8 @@ function BookingForm() {
     const descuentoAmount = r4((Math.max(0, valorNoches) * descuentoPct) / 100)
     // Total BRUTO = noches + limpieza + servicio + mascotas incluidas, antes del descuento
     // (con importe manual / de plataforma, es ese importe).
-    const totalBruto = customAmount ? importe ?? 0 : r4(valorNoches + a.cargos + petsInBruto)
+    // Los extras se suman siempre encima.
+    const totalBruto = r4((customAmount ? importe ?? 0 : valorNoches + a.cargos + petsInBruto) + extras)
     // Total NETO = Total BRUTO − descuento sobre noches.
     const totalNeto = r4(Math.max(0, totalBruto - descuentoAmount))
     // Total a pagar: el NETO (+ el extra de mascotas en Booking, que va fuera del importe).
@@ -602,7 +651,7 @@ function BookingForm() {
       Math.abs(original.received.amount - recibidoIngresado) < 0.005
     const recibidoRate = data.senaRecibidaMoneda === 'USD' ? 1 : sameReceived ? original!.received.rate : receiptRate
     const recibidoConv = sameReceived ? original!.received.usd
-      : data.senaRecibidaMoneda === 'USD' ? recibidoIngresado
+      : data.senaRecibidaMoneda === 'USD' || recibidoIngresado === 0 ? recibidoIngresado
         : recibidoRate ? r4(recibidoIngresado / recibidoRate) : null
     const recibido = recibidoConv ?? 0
     const recibidoSinCotizacion = recibidoConv === null
@@ -615,7 +664,7 @@ function BookingForm() {
     const disp = displayAmounts(
       {
         valorNoches, cargos: a.cargos, limpiezaValue: a.limpiezaValue ?? null, servicioValue: a.servicioValue ?? null,
-        mascotasValue: a.mascotasValue, cocheraValue: a.cocheraValue, garantia: a.garantia,
+        mascotasValue: a.mascotasValue, cocheraValue: a.cocheraValue, garantia: a.garantia, extras,
         bruto: totalBruto, descuento: r4(totalBruto - totalNeto), neto: totalNeto, pagar: totalPagar,
         senaValue: senaManualActive ? num(data.senaManual) : 0, recibida: recibido, importeTotal: importe,
       },
@@ -628,10 +677,14 @@ function BookingForm() {
       nights, ...a, valorNoches, petsIncluded, autoBruto, importe, mascotasExtra,
       descuentoPct, descuentoAmount, totalBruto, totalNeto, totalPagar, senaValue, senaManualActive,
       recibidoIngresado, recibido, recibidoRate: recibidoConv === null ? null : recibidoRate, recibidoSinCotizacion, restante, disp,
+      extrasMoneda, extrasIngresado, extrasValido, extras, extrasRate: extrasConv === null ? null : extrasRate, extrasBasis, extrasSinCotizacion,
+      extrasKept: sameExtras && extrasMoneda === 'ARS' && extrasIngresado > 0,
     }
-  }, [data, amounts, baseAmounts, customAmount, senaWaived, original, displayRate, receiptRate])
+  }, [data, amounts, baseAmounts, customAmount, senaWaived, original, displayRate, receiptRate, receiptBasis])
   const disp = calc.disp
   const fmt = (v: number) => formatAmount(disp, v)
+  // Marcador de la fila «Extras» del desglose (se dibuja con sus campos).
+  const EXTRAS_ROW: [string, number, boolean] = ['Extras', disp.extras, false]
 
   // Importe manual: precarga el total automático; al volver, se recalcula según el calendario.
   const toggleManual = () => {
@@ -821,10 +874,9 @@ function BookingForm() {
     if (!data.dni.trim() && !dniWaived) {
       newErrors.dni = 'DNI obligatorio (requiere autorización de admin para omitirlo)'
     }
-    // La seña es obligatoria salvo «Sin seña» (Airbnb, o autorización de un Admin).
+    // La seña es obligatoria salvo Airbnb (sin seña) o «Sin seña» autorizado por un Admin.
     if (!senaWaived && calc.senaValue <= 0 && calc.totalPagar > 0) {
-      newErrors.senaPct = data.channel === 'AIRBNB' ? 'Elegí el porcentaje de seña o marcá «Sin seña»'
-        : 'La seña es obligatoria (requiere autorización de admin para omitirla)'
+      newErrors.senaPct = 'La seña es obligatoria (requiere autorización de admin para omitirla)'
     }
     if (calc.senaValue > calc.totalPagar && calc.totalPagar > 0) {
       newErrors.senaValue = 'La seña no puede superar el total a pagar'
@@ -834,6 +886,13 @@ function BookingForm() {
     else if (calc.recibidoSinCotizacion) newErrors.senaRecibida = 'Falta la cotización de la reserva para convertir la seña'
     else if (calc.recibido > calc.totalPagar + 0.005) {
       newErrors.senaRecibida = `La seña recibida supera el total a pagar${data.senaRecibidaMoneda !== monedaOf(data.currency) ? ` (equivale a ${fmt(disp.recibida)})` : ''}`
+    }
+    // Extras: importe válido y no negativo; con importe > 0 la descripción es obligatoria.
+    if (!calc.extrasValido) {
+      newErrors.extrasMonto = Number.isFinite(calc.extrasIngresado) ? 'El importe del extra no puede ser negativo' : 'Ingresá un importe válido'
+    } else if (calc.extrasSinCotizacion) newErrors.extrasMonto = 'Falta la cotización para convertir el extra a dólares'
+    if (calc.extrasValido && calc.extrasIngresado > 0 && !data.extrasDescripcion.trim()) {
+      newErrors.extrasDescripcion = 'Ingresá la descripción del extra (es obligatoria con importe)'
     }
     if (data.channel === 'CAMBIO_DEPTO' && !data.relocatedFrom) {
       newErrors.relocatedFrom = 'Elegí la reserva original del huésped o «Sin reserva anterior»'
@@ -975,6 +1034,16 @@ function BookingForm() {
         senaRecibidaMoneda: data.senaRecibidaMoneda,
         senaRecibidaMonto: calc.recibidoIngresado,
         senaRecibidaCotizacion: data.senaRecibidaMoneda === 'ARS' ? calc.recibidoRate : null,
+        // Extras (USD, la base) y cómo se cargaron. Sin importe no se guarda descripción.
+        extrasValue: calc.extras > 0 ? r4(calc.extras) : 0,
+        extrasMonto: calc.extras > 0 ? calc.extrasIngresado : null,
+        extrasMoneda: calc.extras > 0 ? calc.extrasMoneda : null,
+        // Tipo de cambio aplicado: el de la conversión de los pesos; un extra en dólares en una
+        // reserva en pesos registra la cotización con que se mostró su equivalente.
+        extrasCotizacion: calc.extras > 0 ? (calc.extrasMoneda === 'ARS' ? calc.extrasRate : displayRate) : null,
+        extrasCotizacionBasis: calc.extras > 0 ? (calc.extrasMoneda === 'ARS' ? calc.extrasBasis : displayRate ? receiptBasis : null) : null,
+        extrasEquivalente: calc.extras > 0 ? disp.extras : null,
+        extrasDescripcion: calc.extras > 0 ? data.extrasDescripcion.trim() : '',
         // Importes en USD (la base); en pesos se muestran con la cotización del día.
         montosEnUsd: true,
         restante: calc.restante,
@@ -1481,6 +1550,7 @@ function BookingForm() {
                           : 'Importe cargado por un Admin: sólo un Admin puede cambiarlo.'
                         : `Ingresar el importe bruto, sin garantía. ${calc.petsIncluded ? 'Las mascotas están incluidas.' : 'El extra de mascotas se suma al total a pagar.'}`}
                       {canEditImporte && data.importe === null && calc.autoBruto != null ? ' Precargado con el cálculo automático.' : ''}
+                      {calc.extras > 0 ? ' Los extras del desglose se suman aparte.' : ''}
                     </p>
                   )}
                 </div>
@@ -1623,19 +1693,102 @@ function BookingForm() {
               {/* Desglose de la reserva */}
               <div className="mt-6 border-t border-gray-100 pt-6">
                 <h4 className="text-base font-semibold text-gray-900">Desglose de la reserva</h4>
-                <dl className="mt-2 max-w-xl text-sm">
+                <dl className="mt-2 max-w-3xl text-sm">
                   {([
                     [calc.descuentoAmount > 0 ? `Valor noches (descuento ${calc.descuentoPct.toLocaleString('es-AR')}%)` : 'Valor noches', disp.nochesNetas, false],
                     ...(disp.limpiezaValue != null && disp.servicioValue != null
                       ? [['Limpieza', disp.limpiezaValue, false], ['Servicio check-in/out', disp.servicioValue, false]]
                       : [['Limpieza y servicio', disp.cargos, false]]),
+                    EXTRAS_ROW,
                     ...(disp.mascotasIncluidas > 0 ? [['Mascotas (incluidas)', disp.mascotasIncluidas, false]] : []),
                     [`Total BRUTO (antes del descuento)${importeModo === 'PLATAFORMA' ? ` · ${channelName}` : importeModo === 'MANUAL' ? ' · manual' : ''}`, disp.bruto, true],
                     [`Descuento ya aplicado a noches (${calc.descuentoPct.toLocaleString('es-AR')}%)`, -disp.descuento, false],
                     ['Total NETO (con descuento)', disp.neto, true],
                     ...(disp.mascotasExtra > 0 ? [[`Extra mascotas (${channelName})`, disp.mascotasExtra, false]] : []),
                     ['Total a pagar', disp.pagar, true],
-                  ] as [string, number, boolean][]).map(([label, value, strong]) => (
+                  ] as [string, number, boolean][]).map(([label, value, strong]) => label === EXTRAS_ROW[0] ? (
+                    // Extras manuales: importe, moneda (ARS / USD) y descripción (obligatoria con
+                    // importe); a la derecha, su equivalente en la moneda de la reserva.
+                    <div key={label} id="extrasRow" className="flex flex-wrap items-start gap-x-4 gap-y-2 border-b border-gray-100 py-2 text-gray-700">
+                      <dt className="pt-6">Extras</dt>
+                      <dd className="flex min-w-0 flex-1 flex-wrap items-start gap-2">
+                        <div className="w-28">
+                          <label htmlFor="extrasMonto" className="block text-xs text-gray-500">Importe</label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            id="extrasMonto"
+                            name="extrasMonto"
+                            value={data.extrasMonto}
+                            onChange={(e) => {
+                              const value = e.target.value
+                              // Al cargar un importe, la moneda queda fija (no sigue a la de la reserva).
+                              setData(prev => ({ ...prev, extrasMonto: value, extrasMoneda: prev.extrasMoneda ?? monedaOf(prev.currency) }))
+                              setErrors(prev => ({ ...prev, extrasMonto: '', extrasDescripcion: '' }))
+                            }}
+                            onFocus={e => e.target.select()}
+                            placeholder="0"
+                            className={`mt-1 ${inputClass('extrasMonto')}`}
+                          />
+                        </div>
+                        <div className="w-24">
+                          <label htmlFor="extrasMoneda" className="block text-xs text-gray-500">Moneda</label>
+                          <select
+                            id="extrasMoneda"
+                            value={calc.extrasMoneda}
+                            onChange={(e) => {
+                              const value = e.target.value as SenaMoneda
+                              setData(prev => ({ ...prev, extrasMoneda: value }))
+                              setErrors(prev => ({ ...prev, extrasMonto: '' }))
+                            }}
+                            className={`mt-1 ${inputClass()}`}
+                          >
+                            <option value="ARS">ARS</option>
+                            <option value="USD">USD</option>
+                          </select>
+                        </div>
+                        <div className="min-w-[12rem] flex-1">
+                          <label htmlFor="extrasDescripcion" className="block text-xs text-gray-500">
+                            Descripción{calc.extrasValido && calc.extrasIngresado > 0 ? ' *' : ''}
+                          </label>
+                          <input
+                            type="text"
+                            id="extrasDescripcion"
+                            name="extrasDescripcion"
+                            value={data.extrasDescripcion}
+                            onChange={(e) => {
+                              const value = e.target.value
+                              setData(prev => ({ ...prev, extrasDescripcion: value }))
+                              setErrors(prev => ({ ...prev, extrasDescripcion: '' }))
+                            }}
+                            maxLength={200}
+                            placeholder="Ej.: Ingreso fuera de horario"
+                            className={`mt-1 ${inputClass('extrasDescripcion')}`}
+                          />
+                        </div>
+                        {(errors.extrasMonto || errors.extrasDescripcion || !calc.extrasValido) && (
+                          <p id="extrasError" className="basis-full text-sm text-red-600">
+                            {errors.extrasMonto || errors.extrasDescripcion ||
+                              (Number.isFinite(calc.extrasIngresado) ? 'El importe del extra no puede ser negativo' : 'Ingresá un importe válido')}
+                          </p>
+                        )}
+                        {!errors.extrasMonto && calc.extrasSinCotizacion && calc.extrasIngresado > 0 && (
+                          <p className="basis-full text-xs text-amber-700">Falta la cotización para convertir el extra a dólares.</p>
+                        )}
+                        {calc.extras > 0 && !calc.extrasSinCotizacion && (calc.extrasMoneda === 'ARS' || disp.rate) && (
+                          <p id="extrasCotizacion" className="basis-full text-xs text-gray-500">
+                            {calc.extrasMoneda === 'ARS'
+                              ? <>Equivale a US${money(r2(calc.extras))} · cotización USD 1 = ARS {formatRate(calc.extrasRate ?? 0)}{calc.extrasBasis ? ` (${calc.extrasBasis})` : ''}
+                                  {calc.extrasKept ? ', registrada al cargar el extra' : ''}.
+                                  {disp.rate ? ` En pesos se muestra con la cotización de hoy.` : ''}</>
+                              : <>Equivale a {fmt(disp.extras)} con la cotización de hoy (USD 1 = ARS {formatRate(disp.rate ?? 0)}).</>}
+                          </p>
+                        )}
+                      </dd>
+                      <dd id="extrasEquivalente" className="ml-auto whitespace-nowrap pt-6">{fmt(disp.extras)}</dd>
+                    </div>
+                  ) : (
                     <div key={label} className={`flex justify-between gap-4 border-b border-gray-100 py-2 ${strong ? 'font-semibold text-gray-900' : 'text-gray-700'}`}>
                       <dt>{label}</dt>
                       <dd className="whitespace-nowrap">{fmt(value)}</dd>
@@ -1666,7 +1819,17 @@ function BookingForm() {
                 />
               </div>
 
-              {/* Seña */}
+              {/* Seña (Airbnb no lleva seña: el cobro lo gestiona Airbnb). */}
+              {isAirbnb ? (
+                <div id="airbnbSinSena" className="mt-6 border-t border-gray-100 pt-6 text-sm text-gray-700">
+                  <p className="font-medium text-gray-900">Seña</p>
+                  <p className="mt-1">Airbnb: sin seña. El cobro lo gestiona Airbnb; no se pide seña ni comprobante de pago para confirmar.</p>
+                  {calc.recibido > 0 && (
+                    <p className="mt-1 text-xs text-gray-500">Seña recibida registrada antes: {fmt(disp.recibida)} (se conserva).</p>
+                  )}
+                  {errors.senaRecibida && <p className="mt-2 text-sm text-red-600">{errors.senaRecibida}</p>}
+                </div>
+              ) : (
               <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mt-6 border-t border-gray-100 pt-6">
                 <div>
                   <label htmlFor="senaPct" className="block text-sm font-medium text-gray-700">
@@ -1698,7 +1861,7 @@ function BookingForm() {
                       }}
                       className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 mr-2 mt-0.5 disabled:cursor-not-allowed"
                     />
-                    {data.channel === 'AIRBNB' ? 'Sin seña (permitido para Airbnb, sin autorización de admin)' : 'Sin seña (requiere autorización de admin)'}
+                    Sin seña (requiere autorización de admin)
                   </label>
                   {senaWaived && !senaWaiverAllowed && (
                     <p className="mt-1 text-xs text-gray-500">Autorizado por un Admin: sólo un Admin puede cambiarlo.</p>
@@ -1768,6 +1931,7 @@ function BookingForm() {
                 </div>
                 <ReadonlyField label="Restante" value={fmt(disp.restante)} hint="Total a pagar − seña recibida." />
               </div>
+              )}
 
               {/* Estado de la reserva */}
               <div className="mt-6 border-t border-gray-100 pt-6">
@@ -1810,7 +1974,8 @@ function BookingForm() {
                                 </button>.
                               </>
                             )}</>
-                        : 'Ya están el DNI y el comprobante: podés elegir Confirmada (no se confirma sola).'}
+                        : isAirbnb ? 'Ya está el DNI (Airbnb no pide comprobante de pago): podés elegir Confirmada (no se confirma sola).'
+                          : 'Ya están el DNI y el comprobante: podés elegir Confirmada (no se confirma sola).'}
                     </p>
                   )}
                   {data.status === 'PENDIENTE' && (
@@ -1859,7 +2024,7 @@ function BookingForm() {
                     <dl className="mt-1 text-sm">
                       {([
                         ['DNI del titular', dniWaived ? 'No se pide (autorizado)' : hasAttachment ? 'Cargado' : 'Pendiente', dniWaived || hasAttachment],
-                        ['Comprobante de pago', hasPaymentProof ? 'Cargado' : 'Pendiente', hasPaymentProof],
+                        ['Comprobante de pago', hasPaymentProof ? 'Cargado' : isAirbnb ? 'No se pide (Airbnb)' : 'Pendiente', hasPaymentProof || isAirbnb],
                       ] as const).map(([label, value, ok]) => (
                         <div key={label} className="flex justify-between gap-4 border-b border-gray-100 py-2">
                           <dt className="text-gray-700">{label}</dt>
@@ -1870,11 +2035,6 @@ function BookingForm() {
                     <p className="mt-1 text-xs text-gray-500">
                       Los archivos se cargan en la documentación de esta misma reserva: el DNI en Información del huésped y el comprobante en Comprobante de pago.
                     </p>
-                    {data.channel === 'AIRBNB' && !hasPaymentProof && (
-                      <p className="mt-1 text-xs text-amber-700">
-                        Airbnb: falta definir si el comprobante de Airbnb reemplaza al comprobante de pago. Hasta entonces se pide igual para confirmar.
-                      </p>
-                    )}
                   </div>
                 </div>
               </div>
@@ -1885,7 +2045,9 @@ function BookingForm() {
           <div className="bg-white shadow rounded-lg">
             <div className="px-4 py-5 sm:p-6">
               <div className="flex items-center justify-between">
-                <label className="block text-sm font-medium text-gray-700">Comprobante de pago</label>
+                <label className="block text-sm font-medium text-gray-700">
+                  Comprobante de pago{isAirbnb && <span className="ml-1 font-normal text-gray-500">(opcional en Airbnb)</span>}
+                </label>
                 <label className="inline-flex items-center px-4 py-2 border border-transparent shadow-sm text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700 cursor-pointer">
                   <Paperclip className="h-4 w-4 mr-2" />
                   + Agregar archivo

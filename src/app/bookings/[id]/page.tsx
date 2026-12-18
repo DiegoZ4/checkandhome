@@ -21,6 +21,8 @@ import {
   bookingDisplay,
   bookingUsd,
   formatAmount,
+  senaWaivedOf,
+  paymentProofRequired,
 } from '@/lib/reservations'
 import { useExchangeRate } from '@/lib/exchangeRate'
 import { loadProperties, scheduleText } from '@/lib/properties'
@@ -234,6 +236,16 @@ export default function ReservationDetailPage() {
               ) : (
                 <Field label="Cargos (limpieza + servicio)" value={amount(d.cargos)} />
               )}
+              {d.extras > 0 && (
+                <Field
+                  label="Extras"
+                  value={`${amount(d.extras)}${r.extrasDescripcion ? ` · ${r.extrasDescripcion}` : ''}${
+                    r.extrasMonto != null && r.extrasMoneda && (r.extrasMoneda === 'ARS' || r.extrasMoneda !== (d.symbol === '$' ? 'ARS' : 'USD'))
+                      ? ` (cargado ${r.extrasMoneda === 'ARS' ? '$' : 'US$'}${r.extrasMonto.toLocaleString('es-AR')}${
+                        r.extrasCotizacion ? ` · cotización USD 1 = ARS ${formatRate(r.extrasCotizacion)}${r.extrasCotizacionBasis ? `, ${r.extrasCotizacionBasis}` : ''}` : ''})`
+                      : ''}`}
+                />
+              )}
               <Field label="Total BRUTO (antes del descuento)" value={amount(d.bruto)} />
               <Field
                 label="Descuento sobre noches"
@@ -250,7 +262,7 @@ export default function ReservationDetailPage() {
               />
               <Field
                 label="Seña"
-                value={r.senaException
+                value={senaWaivedOf(r)
                   ? r.channel === 'AIRBNB' ? 'Sin seña (Airbnb)' : 'Sin seña (excepción autorizada por admin)'
                   : `${r.senaPct}% (${amount(d.senaValue)})`}
               />
@@ -277,7 +289,7 @@ export default function ReservationDetailPage() {
           {(r.hasPaymentProof || r.hasVideo || r.observaciones) && (
             <Section title="Comprobante de pago / Observaciones">
               <div className="grid grid-cols-1 gap-6">
-                <Field label="Comprobante de pago" value={r.hasPaymentProof ? (r.paymentProofName || 'Sí') : 'No'} />
+                <Field label="Comprobante de pago" value={r.hasPaymentProof ? (r.paymentProofName || 'Sí') : paymentProofRequired(r.channel) ? 'No' : 'No se pide (Airbnb)'} />
                 <div>
                   <Field label="Video" value={r.hasVideo ? (r.videoName || 'Sí') : 'No'} />
                   {r.videoUrl && (

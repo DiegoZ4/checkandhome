@@ -33,16 +33,25 @@ export function statusLabel(r: { status: string; pendienteDe?: PendienteDe | nul
 }
 
 /**
+ * Airbnb (regla del cliente, 18/12/2026): no lleva seña (el cobro lo gestiona Airbnb) y no se
+ * pide comprobante de pago para confirmar. Vale también para reservas viejas de Airbnb.
+ */
+export const isSinSenaChannel = (channel: unknown) => channel === 'AIRBNB'
+/** ¿La reserva va sin seña? «Sin seña» autorizado, o canal Airbnb. */
+export const senaWaivedOf = (r: { senaException?: unknown; channel?: unknown }) => !!r.senaException || isSinSenaChannel(r.channel)
+/** ¿Se pide comprobante de pago para confirmar? Todos los canales menos Airbnb. */
+export const paymentProofRequired = (channel: unknown) => !isSinSenaChannel(channel)
+
+/**
  * Documentación para CONFIRMAR (la de la misma reserva: DNI del titular en Información del
- * huésped y comprobante de pago). El DNI no se pide si un Admin lo autorizó («No pedir DNI»).
- * Pendiente de definir si en Airbnb sin seña el comprobante de Airbnb reemplaza al de pago:
- * hasta entonces se piden los dos. También lo usa el servidor.
+ * huésped y comprobante de pago). El DNI no se pide si un Admin lo autorizó («No pedir DNI»);
+ * el comprobante no se pide en Airbnb. También lo usa el servidor.
  */
 export type RequiredDoc = 'DNI' | 'COMPROBANTE'
-export function missingDocuments(r: { hasAttachment?: unknown; dniException?: unknown; hasPaymentProof?: unknown }): RequiredDoc[] {
+export function missingDocuments(r: { hasAttachment?: unknown; dniException?: unknown; hasPaymentProof?: unknown; channel?: unknown }): RequiredDoc[] {
   const missing: RequiredDoc[] = []
   if (!r.hasAttachment && !r.dniException) missing.push('DNI')
-  if (!r.hasPaymentProof) missing.push('COMPROBANTE')
+  if (!r.hasPaymentProof && paymentProofRequired(r.channel)) missing.push('COMPROBANTE')
   return missing
 }
 const DOC_TEXT: Record<RequiredDoc, string> = { DNI: 'el DNI del titular', COMPROBANTE: 'el comprobante de pago' }
@@ -179,6 +188,20 @@ export interface Reservation {
   cocheraValue: number
 
   descuento: number // porcentaje
+
+  // Extras manuales del desglose (p. ej. «Ingreso fuera de horario»): suman al Total BRUTO (no
+  // llevan descuento). extrasValue = USD (la base); extrasMonto / extrasMoneda = como se ingresó;
+  // extrasCotizacion / extrasCotizacionBasis = la cotización del sistema que corresponde a la
+  // reserva (pesos: la de la reserva; dólar oficial: promedio; blue: venta) con que se convirtió,
+  // el día que se cargó (no se recalcula después). extrasEquivalente = el extra en la moneda de la
+  // reserva al guardarlo. Con importe > 0 la descripción es obligatoria (formulario y servidor).
+  extrasValue?: number | null
+  extrasMonto?: number | null
+  extrasMoneda?: SenaMoneda | null
+  extrasCotizacion?: number | null
+  extrasCotizacionBasis?: string | null
+  extrasEquivalente?: number | null
+  extrasDescripcion?: string
 
   // Desde Valor Reserva V11: Total BRUTO = noches + limpieza + servicio + mascotas (antes del
   // descuento); Total NETO = BRUTO − descuento sobre las noches; totalPagar = lo que paga el
@@ -320,6 +343,8 @@ export interface UsdBooking {
   mascotasValue: number
   cocheraValue: number
   garantia: number
+  /** Extras manuales (dentro del BRUTO). */
+  extras: number
   bruto: number
   descuento: number
   neto: number
@@ -348,11 +373,12 @@ export function bookingUsd(r: Reservation, fallbackRate?: number | null): UsdBoo
     mascotasValue: r.mascotasEnabled ? u(r.mascotasValue) ?? 0 : 0,
     cocheraValue: r.cocheraEnabled ? u(r.cocheraValue) ?? 0 : 0,
     garantia: u(r.garantia) ?? 0,
+    extras: u(r.extrasValue) ?? 0,
     bruto: u(t.bruto) ?? 0,
     descuento: u(t.descuento) ?? 0,
     neto: u(t.neto) ?? 0,
     pagar: u(t.pagar) ?? 0,
-    senaValue: r.senaException ? 0 : u(r.senaValue) ?? 0,
+    senaValue: senaWaivedOf(r) ? 0 : u(r.senaValue) ?? 0,
     recibida: u(receivedOf(r)) ?? 0,
     importeTotal: u(r.importeTotal),
   }
@@ -375,6 +401,8 @@ export interface DisplayAmounts {
   mascotasValue: number
   cocheraValue: number
   garantia: number
+  /** Extras manuales (dentro del BRUTO). */
+  extras: number
   bruto: number
   descuento: number
   neto: number
@@ -404,11 +432,12 @@ export function displayAmounts(
   const servicioValue = cn(u.servicioValue)
   const cargos = limpiezaValue != null && servicioValue != null ? r2(limpiezaValue + servicioValue) : c(u.cargos)
   const mascotasValue = c(u.mascotasValue)
-  // Mascotas dentro del BRUTO = lo que el BRUTO tiene además de noches y cargos.
-  const incluidasUsd = Math.max(0, u.bruto - u.valorNoches - u.cargos)
+  const extras = u.extras > 0 ? c(u.extras) : 0
+  // Mascotas dentro del BRUTO = lo que el BRUTO tiene además de noches, cargos y extras.
+  const incluidasUsd = Math.max(0, u.bruto - u.valorNoches - u.cargos - u.extras)
   const mascotasIncluidas = incluidasUsd > 0.005 ? c(incluidasUsd) : 0
   const bruto = c(u.bruto)
-  const valorNoches = r2(bruto - cargos - mascotasIncluidas)
+  const valorNoches = r2(bruto - cargos - mascotasIncluidas - extras)
   const descuento = c(u.descuento)
   const neto = r2(bruto - descuento)
   const extraUsd = Math.max(0, u.pagar - u.neto)
@@ -432,6 +461,7 @@ export function displayAmounts(
     mascotasValue,
     cocheraValue: c(u.cocheraValue),
     garantia: c(u.garantia),
+    extras,
     bruto,
     descuento,
     neto,
@@ -454,11 +484,11 @@ export function bookingDisplay(r: Reservation, liveRate: number | null): Display
   const u = bookingUsd(r, liveRate)
   // Seña de reservas nuevas: % del total en la moneda en que se muestra. Viejas: la guardada.
   const senaPct = r.montosEnUsd ? r.senaPct : null
-  const shown = u && displayAmounts(u, { pesos, rate, senaPct, senaException: !!r.senaException })
+  const shown = u && displayAmounts(u, { pesos, rate, senaPct, senaException: senaWaivedOf(r) })
   if (shown) return shown
   // En pesos sin ninguna cotización: los importes guardados (en pesos), sin convertir.
   const raw = bookingUsd({ ...r, currency: 'USD_OFICIAL' })!
-  return { ...displayAmounts(raw, { pesos: false, rate: null, senaPct: null, senaException: !!r.senaException })!, symbol: '$' }
+  return { ...displayAmounts(raw, { pesos: false, rate: null, senaPct: null, senaException: senaWaivedOf(r) })!, symbol: '$' }
 }
 
 /**

@@ -4,11 +4,14 @@ import { useEffect, useState } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import { Building2 } from 'lucide-react'
 import { installCloudSync, pullFromServer, TOKEN_KEY, USER_KEY } from '@/lib/cloudSync'
+import { isPublicPath } from '@/lib/publicProperty'
 
 /**
  * Antes de mostrar cualquier página, descarga los datos guardados en el servidor
  * a localStorage (si hay sesión). Así las páginas, que leen localStorage al montar,
  * ven la misma información en cualquier navegador/computadora.
+ * Las páginas públicas (fichas de alojamientos) no usan la sesión: se muestran directo,
+ * armadas en el servidor.
  */
 export default function CloudSyncGate({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false)
@@ -30,7 +33,7 @@ export default function CloudSyncGate({ children }: { children: React.ReactNode 
     window.addEventListener('checkandpoint:sync-error', onSyncError)
 
     const token = localStorage.getItem(TOKEN_KEY)
-    if (!token) {
+    if (!token || isPublicPath(window.location.pathname)) {
       setReady(true)
     } else {
       pullFromServer(token)
@@ -55,11 +58,13 @@ export default function CloudSyncGate({ children }: { children: React.ReactNode 
 
   // En cada cambio de página, refrescar en segundo plano (cambios de otros dispositivos).
   useEffect(() => {
-    if (ready && localStorage.getItem(TOKEN_KEY)) {
+    if (ready && localStorage.getItem(TOKEN_KEY) && !isPublicPath(pathname)) {
       void pullFromServer().then(r => { if (r === 'ok') setSyncWarning(w => (w.startsWith('No se pudo conectar') ? '' : w)) })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathname])
+
+  if (isPublicPath(pathname)) return <>{children}</>
 
   if (!ready) {
     return (

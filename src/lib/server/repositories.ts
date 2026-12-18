@@ -6,7 +6,7 @@ import { deleteVideosOf, linkVideo } from './videos'
 import { minNightsIssue, minNightsRule, nightsBetween, plansOf } from '@/lib/ratePlans'
 import type { RatePlan } from '@/lib/rates'
 import { canEnterManualAmount, canWaiveSena, isAdminType } from '@/lib/permissions'
-import { missingDocuments, missingDocumentsText, PENDING_DNI_BLOCKED } from '@/lib/reservations'
+import { isSinSenaChannel, missingDocuments, missingDocumentsText, PENDING_DNI_BLOCKED } from '@/lib/reservations'
 
 /**
  * Repositorios por entidad. Todos exponen la misma interfaz:
@@ -213,7 +213,7 @@ const r2 = (v: number) => Math.round(v * 100) / 100
 /**
  * Importe manual (Valor Reserva): sólo un Admin puede ingresarlo, cambiarlo o quitarlo, aunque
  * se arme la solicitud a mano. Reservas puede editar otros datos de una reserva con importe
- * manual mientras lo deje igual. El Total BRUTO tiene que ser el importe ingresado.
+ * manual mientras lo deje igual. El Total BRUTO tiene que ser el importe ingresado (+ los extras).
  */
 async function checkManualAmount(item: Item, ctx?: ApplyContext) {
   const manual = item.importeModo === 'MANUAL'
@@ -223,7 +223,9 @@ async function checkManualAmount(item: Item, ctx?: ApplyContext) {
     }
     const total = Number(item.importeTotal)
     if (!(total > 0)) throw new BadItemError('Falta el importe bruto total manual. No se guardaron los cambios.')
-    if (Math.abs(r2(Number(item.totalBruto)) - r2(total)) > 0.005) {
+    // Los extras manuales se suman encima del importe.
+    const extras = Number(item.extrasValue ?? 0) || 0
+    if (Math.abs(r2(Number(item.totalBruto)) - r2(total + extras)) > 0.005) {
       throw new BadItemError('El Total BRUTO no coincide con el importe manual. No se guardaron los cambios.')
     }
   }
@@ -242,13 +244,16 @@ async function checkManualAmount(item: Item, ctx?: ApplyContext) {
   }
 }
 
-/** Importes de la reserva: ninguno negativo (valor noches incluido) y descuento entre 0 y 100 %. */
+/**
+ * Importes de la reserva: ninguno negativo (valor noches incluido), descuento entre 0 y 100 % y
+ * extras válidos (con importe, la descripción es obligatoria).
+ */
 function checkAmounts(item: Item) {
   const fields: [string, string][] = [
     ['valorNoches', 'El valor noches'], ['importeTotal', 'El importe'], ['mascotasValue', 'El valor de mascotas'],
     ['totalBruto', 'El Total BRUTO'], ['totalNeto', 'El Total NETO'], ['totalPagar', 'El total a pagar'],
     ['senaValue', 'La seña'], ['senaRecibida', 'La seña recibida'], ['senaRecibidaMonto', 'La seña recibida'],
-    ['garantia', 'La garantía'],
+    ['garantia', 'La garantía'], ['extrasValue', 'El importe del extra'], ['extrasMonto', 'El importe del extra'],
   ]
   for (const [key, label] of fields) {
     const v = item[key]
@@ -261,6 +266,35 @@ function checkAmounts(item: Item) {
   // Moneda en que se recibió la seña: pesos o dólares (las reservas viejas no la tienen).
   if (item.senaRecibidaMoneda != null && item.senaRecibidaMoneda !== 'ARS' && item.senaRecibidaMoneda !== 'USD') {
     throw new BadItemError('La moneda de la seña recibida tiene que ser pesos o dólares. No se guardaron los cambios.')
+  }
+  // Extras manuales: importe numérico, moneda ARS / USD y descripción si el importe es mayor a cero.
+  for (const key of ['extrasValue', 'extrasMonto']) {
+    const v = item[key]
+    if (v != null && v !== '' && !Number.isFinite(Number(v))) {
+      throw new BadItemError('El importe del extra no es válido. No se guardaron los cambios.')
+    }
+  }
+  if (item.extrasMoneda != null && item.extrasMoneda !== 'ARS' && item.extrasMoneda !== 'USD') {
+    throw new BadItemError('La moneda del extra tiene que ser ARS o USD. No se guardaron los cambios.')
+  }
+  // El valor en USD tiene que salir del importe cargado: en dólares, el mismo; en pesos, ÷ la
+  // cotización aplicada (que tiene que estar registrada).
+  const extrasUsd = Number(item.extrasValue ?? 0)
+  if (extrasUsd > 0 && item.extrasMonto != null && item.extrasMonto !== '') {
+    const monto = Number(item.extrasMonto)
+    if (item.extrasMoneda === 'ARS') {
+      const rate = Number(item.extrasCotizacion)
+      if (!(rate > 0)) throw new BadItemError('Falta la cotización aplicada al extra en pesos. No se guardaron los cambios.')
+      if (Math.abs(monto / rate - extrasUsd) > 0.01) {
+        throw new BadItemError('El extra no coincide con su importe y la cotización aplicada. No se guardaron los cambios.')
+      }
+    } else if (Math.abs(monto - extrasUsd) > 0.01) {
+      throw new BadItemError('El extra no coincide con su importe en dólares. No se guardaron los cambios.')
+    }
+  }
+  const extrasDescripcion = typeof item.extrasDescripcion === 'string' ? item.extrasDescripcion.trim() : ''
+  if ((Number(item.extrasValue ?? 0) > 0 || Number(item.extrasMonto ?? 0) > 0) && !extrasDescripcion) {
+    throw new BadItemError('Falta la descripción del extra (es obligatoria cuando tiene importe). No se guardaron los cambios.')
   }
   const descuento = Number(item.descuento ?? 0)
   if (descuento < 0 || descuento > 100) throw new BadItemError('El descuento tiene que estar entre 0 y 100%. No se guardaron los cambios.')
@@ -285,7 +319,7 @@ async function checkSenaException(item: Item, ctx?: ApplyContext) {
 async function checkDocuments(item: Item, ctx?: ApplyContext) {
   const prev = await prisma.reservation.findUnique({
     where: { id: toBigId(item.id) },
-    select: { status: true, hasAttachment: true, hasPaymentProof: true, dniException: true },
+    select: { status: true, hasAttachment: true, hasPaymentProof: true, dniException: true, channel: true },
   })
   if (item.dniException && !prev?.dniException && !isAdminType(ctx?.userType)) {
     throw new ForbiddenItemError('Sólo un Admin puede autorizar una reserva sin DNI. No se guardaron los cambios.')
@@ -375,7 +409,10 @@ export async function importReservations(items: Item[], ctx: ApplyContext,
   }
 
   for (const item of items) {
-    if (item.dniException || item.senaException) throw new BadItemError('La importación no autoriza excepciones de DNI ni de seña.')
+    // Airbnb va sin seña (regla del cliente); en los demás canales la importación no autoriza excepciones.
+    if (item.dniException || (item.senaException && !isSinSenaChannel(item.channel))) {
+      throw new BadItemError('La importación no autoriza excepciones de DNI ni de seña.')
+    }
     checkAmounts(item)
     await checkManualAmount(item, ctx)
     await checkAvailability(item, [], { minNights: false })

@@ -1,7 +1,7 @@
 // Texto de la reserva para copiar al portapapeles y mandarle al huésped (botón
 // "Copiar datos de la reserva" en el detalle). Para cambiar el texto, editar acá.
 
-import { bookingDisplay, formatAmount, getChannelName, type Reservation } from './reservations'
+import { bookingDisplay, formatAmount, getChannelName, isSinSenaChannel, type Reservation } from './reservations'
 import type { Property } from './properties'
 
 // Adicionales por check-in/out fuera de horario (texto fijo de la plantilla).
@@ -69,14 +69,18 @@ export function buildReservationSummary(r: Reservation, property?: Property, liv
     `Entre las 23 y las 6 hs: ${EXTRA_NIGHT}.`,
     '',
     `Total de la reserva: ${formatAmount(d, d.pagar)}`,
+    // Extras manuales (p. ej. ingreso fuera de horario), ya sumados al total.
+    ...(d.extras > 0 ? [`Incluye extra${r.extrasDescripcion ? ` (${r.extrasDescripcion})` : ''}: ${formatAmount(d, d.extras)}`] : []),
     '',
     `Seña: ${d.senaValue > 0 ? formatAmount(d, d.senaValue) : 'no corresponde'}`,
     '',
-    `Restarían ${formatAmount(d, d.restante)} en EFECTIVO a pagar al llegar. El pago con transferencia tendría un recargo del 10%. Precios sujetos a impuestos.`,
+    // Airbnb: sin seña; el cobro lo gestiona Airbnb.
+    isSinSenaChannel(r.channel)
+      ? 'El pago de la reserva se gestiona por Airbnb. Precios sujetos a impuestos.'
+      : `Restarían ${formatAmount(d, d.restante)} en EFECTIVO a pagar al llegar. El pago con transferencia tendría un recargo del 10%. Precios sujetos a impuestos.`,
     '',
     `${lugar} incluye ropa de cama, no toallas.`,
-    '',
-    'La reserva se confirma al realizar el pago de la seña. La seña NO es reembolsable.',
+    ...(isSinSenaChannel(r.channel) ? [] : ['', 'La reserva se confirma al realizar el pago de la seña. La seña NO es reembolsable.']),
   )
 
   if (deposit > 0 && property) {

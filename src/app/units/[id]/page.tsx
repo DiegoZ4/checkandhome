@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { Home, Car, ArrowLeft, Edit, CalendarDays } from 'lucide-react'
+import { Home, Car, ArrowLeft, Edit, CalendarDays, ExternalLink, Link2, Check } from 'lucide-react'
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
 import Navbar from '@/components/Navbar'
@@ -14,6 +14,8 @@ import {
 } from '@/lib/properties'
 import { loadChargeCategories, loadPetCharge, resolvePropertyCharges, formatMoney } from '@/lib/chargeCategories'
 import { canCurrent } from '@/lib/permissions'
+import { publicPropertyPath } from '@/lib/publicProperty'
+import CopyPropertyInfoButton from '@/components/CopyPropertyInfoButton'
 
 const nameOf = (list: readonly { id: string; name: string }[], id: string) =>
   list.find(i => i.id === id)?.name || id
@@ -39,6 +41,8 @@ export default function PropertyDetailPage() {
   const id = Number(params.id)
 
   const [property, setProperty] = useState<Property | null | undefined>(undefined)
+  // «Copiar enlace» de la ficha pública: aviso breve de copiado.
+  const [linkCopied, setLinkCopied] = useState(false)
 
   useEffect(() => {
     const found = loadProperties().find(p => p.id === id)
@@ -123,10 +127,47 @@ export default function PropertyDetailPage() {
                   <span className={p.enabled ? 'text-green-600' : 'text-red-600'}>
                     {p.enabled ? 'Habilitado' : 'Deshabilitado'}
                   </span>
+                  {!isCochera && !p.enabled && ' · la ficha pública no se muestra'}
                 </p>
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-3">
+              {/* Ficha pública: URL estable por alojamiento, sin sesión, para compartir con clientes. */}
+              {!isCochera && (
+                <>
+                  <CopyPropertyInfoButton property={p} />
+                  <a
+                    id="publicFichaLink"
+                    href={publicPropertyPath(p.id)}
+                    target="_blank"
+                    rel="noopener"
+                    title={p.enabled ? 'Abrir la ficha pública (la ve cualquiera con el enlace)' : 'Deshabilitada: la ficha pública no se muestra'}
+                    className="inline-flex items-center px-4 py-2 border border-gray-300 shadow-sm text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50"
+                  >
+                    <ExternalLink className="h-4 w-4 mr-2" />
+                    Ficha pública
+                  </a>
+                  <button
+                    type="button"
+                    id="copyFichaLink"
+                    onClick={async () => {
+                      const url = `${window.location.origin}${publicPropertyPath(p.id)}`
+                      try {
+                        await navigator.clipboard.writeText(url)
+                      } catch {
+                        window.prompt('Copiá el enlace de la ficha:', url)
+                        return
+                      }
+                      setLinkCopied(true)
+                      setTimeout(() => setLinkCopied(false), 2000)
+                    }}
+                    className="inline-flex items-center px-4 py-2 border border-gray-300 shadow-sm text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50"
+                  >
+                    {linkCopied ? <Check className="h-4 w-4 mr-2 text-green-600" /> : <Link2 className="h-4 w-4 mr-2" />}
+                    {linkCopied ? 'Enlace copiado' : 'Copiar enlace'}
+                  </button>
+                </>
+              )}
               {!isCochera && canCurrent('rates.view') && (
                 <Link
                   href={`/rates/calendar?property=${p.id}`}

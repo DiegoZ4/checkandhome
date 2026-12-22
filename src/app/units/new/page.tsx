@@ -1,14 +1,14 @@
 'use client'
 
 import { Suspense, useState, useEffect } from 'react'
-import { Home, ArrowLeft, Save, Image as ImageIcon, X, Lock } from 'lucide-react'
+import { Home, ArrowLeft, Save, Image as ImageIcon, X, Lock, Settings2 } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Navbar from '@/components/Navbar'
 import {
   loadProperties,
   saveProperties,
-  ZONAS,
+  getZonaList,
   PROPERTY_TYPES,
   AMENITIES,
   BED_TYPES,
@@ -19,6 +19,7 @@ import {
 } from '@/lib/properties'
 import { uploadPhotos } from '@/lib/photoUpload'
 import TimeSelect from '@/components/TimeSelect'
+import ZonasManagerModal from '@/components/ZonasManagerModal'
 import { useExchangeRate } from '@/lib/exchangeRate'
 import {
   loadChargeCategories,
@@ -104,6 +105,8 @@ function AlojamientoForm() {
   // Categorías de cargos. Lectura directa de localStorage: CloudSyncGate no renderiza las
   // páginas en el servidor (muestra "Cargando datos..." hasta descargar), así que no hay
   // diferencia de hidratación.
+  const [zonas, setZonas] = useState<string[]>(() => getZonaList())
+  const [zonasOpen, setZonasOpen] = useState(false)
   const [chargeCategories] = useState<ChargeCategory[]>(() => loadChargeCategories())
   const [petCharge] = useState<PetCharge>(() => loadPetCharge())
 
@@ -415,10 +418,20 @@ function AlojamientoForm() {
                 </div>
                 <div>
                   <label htmlFor="zona" className="block text-sm font-medium text-gray-700">Zona</label>
-                  <select id="zona" name="zona" value={data.zona} onChange={handleChange} className={`mt-1 ${inputClass()}`}>
-                    <option value="">Seleccionar Zona</option>
-                    {ZONAS.map(z => <option key={z} value={z}>{z}</option>)}
-                  </select>
+                  <div className="mt-1 flex gap-2">
+                    <select id="zona" name="zona" value={data.zona} onChange={handleChange} className={`min-w-0 flex-1 ${inputClass()}`}>
+                      <option value="">Seleccionar Zona</option>
+                      {zonas.map(z => <option key={z} value={z}>{z}</option>)}
+                      {/* Zona guardada que ya no está en la lista: se muestra para no perderla. */}
+                      {data.zona && !zonas.includes(data.zona) && <option value={data.zona}>{data.zona} (no está en la lista)</option>}
+                    </select>
+                    <button type="button" id="manageZonas" onClick={() => setZonasOpen(true)}
+                      title="Agregar o eliminar zonas" aria-label="Agregar o eliminar zonas"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-gray-300 bg-white px-3 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50">
+                      <Settings2 className="h-4 w-4" /> <span className="hidden sm:inline">Zonas</span>
+                    </button>
+                  </div>
+                  {zonasOpen && <ZonasManagerModal onClose={() => setZonasOpen(false)} onChange={setZonas} />}
                 </div>
               </div>
 

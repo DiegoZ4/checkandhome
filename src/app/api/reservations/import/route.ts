@@ -22,7 +22,7 @@ export async function POST(req: Request) {
   const cocheras = objects(body.cocheras) as Item[]
   const blocks = objects(body.blocks) as ImportBlockInput[]
   try {
-    await importReservations(items, { userType: auth.user.type }, { cocheras, blocks })
+    await importReservations(items, { userType: auth.user.type, userEmail: auth.user.email }, { cocheras, blocks })
     return NextResponse.json({ ok: true, count: items.length, cocheras: cocheras.length, blocks: blocks.length })
   } catch (err) {
     return handleError(err)

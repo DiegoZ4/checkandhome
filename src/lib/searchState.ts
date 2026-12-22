@@ -10,7 +10,9 @@ import type { CalendarSpan } from '@/components/availability/AvailabilityCalenda
 
 const KEY = 'checkAndPointAvailabilitySearch'
 
-export type SortKey = 'totalAsc' | 'totalDesc' | 'nightAsc'
+export type SortKey = 'totalAsc' | 'totalDesc' | 'nightAsc' | 'nameAsc'
+/** Orden del calendario: más noches libres primero (por defecto) o por nombre. */
+export type CalendarSortKey = 'free' | 'nameAsc'
 
 export interface SearchPageState {
   bar: SearchValues
@@ -22,6 +24,9 @@ export interface SearchPageState {
   view: 'cards' | 'calendar'
   span: CalendarSpan
   calStart: string | null
+  /** Buscador de propiedades: ids elegidos ([] = todas). Vale para Tarjetas y Calendario. */
+  propertyIds: string[]
+  calSort: CalendarSortKey
 }
 
 export function loadSearchState(): Partial<SearchPageState> {

@@ -203,6 +203,15 @@ export interface Reservation {
   extrasEquivalente?: number | null
   extrasDescripcion?: string
 
+  // Auditoría (la pone el servidor al guardar; ISO con hora). modificadoAt de las reservas
+  // anteriores a la auditoría = última vez que se guardó la fila. modificadoPor = email del
+  // usuario. pendienteDniAt / confirmadaAt = la última vez que pasó a ese estado (sin dato en
+  // las reservas que cambiaron de estado antes de la auditoría).
+  modificadoAt?: string
+  modificadoPor?: string
+  pendienteDniAt?: string
+  confirmadaAt?: string
+
   // Desde Valor Reserva V11: Total BRUTO = noches + limpieza + servicio + mascotas (antes del
   // descuento); Total NETO = BRUTO − descuento sobre las noches; totalPagar = lo que paga el
   // huésped (la cochera va aparte, no suma). Reservas anteriores (sin totalPagar): su

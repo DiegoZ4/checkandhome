@@ -7,7 +7,7 @@ import { useParams } from 'next/navigation'
 import Navbar from '@/components/Navbar'
 import Modal from '@/components/Modal'
 import MoneyInput from '@/components/MoneyInput'
-import { loadProperties, ZONAS } from '@/lib/properties'
+import { loadProperties, getZonaList } from '@/lib/properties'
 import {
   loadChargeCategories,
   saveChargeCategories,
@@ -241,7 +241,8 @@ export default function CategoryTypePage() {
                 <select id="cat-zona" value={form.zona} onChange={e => setForm(f => ({ ...f, zona: e.target.value }))}
                   className={inputClass(errors.zona)}>
                   <option value="">Seleccioná una zona</option>
-                  {ZONAS.map(z => <option key={z} value={z}>{z}</option>)}
+                  {getZonaList().map(z => <option key={z} value={z}>{z}</option>)}
+                  {form.zona && !getZonaList().includes(form.zona) && <option value={form.zona}>{form.zona} (no está en la lista)</option>}
                 </select>
                 {errors.zona && <p className="mt-1 text-sm text-red-600">{errors.zona}</p>}
               </div>

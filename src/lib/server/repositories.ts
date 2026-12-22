@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import { prisma } from '@/lib/prisma'
 import { BadItemError, FieldSpec, ForbiddenItemError, fromRow, Item, toBigId, toRow } from './mapping'
+import { Prisma } from '@/generated/prisma'
 import { deletePhotosOf, linkPhotos, normalizePhotoList } from './photos'
 import { deleteVideosOf, linkVideo } from './videos'
 import { minNightsIssue, minNightsRule, nightsBetween, plansOf } from '@/lib/ratePlans'
@@ -16,6 +17,8 @@ import { isSinSenaChannel, missingDocuments, missingDocumentsText, PENDING_DNI_B
 /** Quién guarda (para las reglas que dependen del tipo de usuario). */
 export interface ApplyContext {
   userType: string | null
+  /** Usuario que guarda (queda registrado en la reserva como «modificada por»). */
+  userEmail?: string | null
 }
 
 export interface Collection {
@@ -86,7 +89,7 @@ export const properties: Collection = {
 
 // ---------- Reservas ----------
 
-const reservationRows = numericIdCollection(prisma.reservation as unknown as Delegate, {
+const reservationSpec: FieldSpec = {
   str: [
     'status', 'propertyId', 'propertyName', 'checkInDate', 'checkOutDate', 'checkInTime', 'checkOutTime',
     'firstName', 'lastName', 'phone', 'docType', 'dni', 'attachmentName', 'paymentProofName', 'videoName',
@@ -102,7 +105,69 @@ const reservationRows = numericIdCollection(prisma.reservation as unknown as Del
     hasVideo: false, mascotasEnabled: false, cocheraEnabled: false,
   },
   date: ['createdAt'],
-})
+}
+const reservationRows = numericIdCollection(prisma.reservation as unknown as Delegate, reservationSpec)
+
+/**
+ * Auditoría de la reserva (columna `extra`), la pone SIEMPRE el servidor (lo que mande el
+ * navegador se descarta): última modificación y su usuario, y el momento en que pasó a
+ * Pendiente de DNI y a Confirmada (la última vez que entró a ese estado). Sólo cuenta como
+ * modificación un guardado que cambia algo de la reserva.
+ */
+const AUDIT_KEYS = ['modificadoAt', 'modificadoPor', 'pendienteDniAt', 'confirmadaAt'] as const
+
+/** JSON con las claves ordenadas (para comparar sin depender del orden). */
+const stable = (v: unknown): string => JSON.stringify(v, (_k, x) =>
+  x && typeof x === 'object' && !Array.isArray(x) && !(x instanceof Date)
+    ? Object.fromEntries(Object.entries(x as Item).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+    : x)
+
+const withoutAudit = (extra: unknown): Item => {
+  const e: Item = { ...((extra && typeof extra === 'object' ? extra : {}) as Item) }
+  for (const k of AUDIT_KEYS) delete e[k]
+  return e
+}
+
+/** ¿La reserva que llega cambia algo respecto de la guardada? (sin contar la auditoría) */
+function reservationChanged(prev: Item, item: Item): boolean {
+  const data = toRow(item, reservationSpec, ['id']) as Item
+  for (const [k, v] of Object.entries(data)) {
+    if (k === 'extra') continue
+    const a = prev[k] instanceof Date ? (prev[k] as Date).toISOString() : prev[k]
+    const b = v instanceof Date ? v.toISOString() : v
+    if (stable(a ?? null) !== stable(b ?? null)) return true
+  }
+  const extra = data.extra && data.extra !== Prisma.DbNull ? data.extra : {}
+  return stable(withoutAudit(prev.extra)) !== stable(withoutAudit(extra))
+}
+
+/**
+ * Agrega la auditoría a las reservas que se guardan y descarta las que llegan sin cambios
+ * (reenvíos de la sincronización): ésas no se reescriben ni cuentan como modificación.
+ */
+async function stampAudit(items: Item[], ctx?: ApplyContext): Promise<Item[]> {
+  if (!items.length) return items
+  const prevRows = await prisma.reservation.findMany({ where: { id: { in: items.map((i) => toBigId(i.id)) } } })
+  const prevById = new Map(prevRows.map((r) => [String(r.id), r as unknown as Item]))
+  const now = new Date().toISOString()
+  const out: Item[] = []
+  for (const item of items) {
+    const prev = prevById.get(String(toBigId(item.id)))
+    if (prev && !reservationChanged(prev, item)) continue
+    const prevExtra = (prev?.extra || {}) as Item
+    const isDni = item.status === 'PENDIENTE' && item.pendienteDe === 'DNI'
+    const wasDni = prev?.status === 'PENDIENTE' && prevExtra.pendienteDe === 'DNI'
+    out.push({
+      ...item,
+      modificadoAt: now,
+      modificadoPor: ctx?.userEmail || undefined,
+      pendienteDniAt: isDni && !wasDni ? now : (prevExtra.pendienteDniAt as string | undefined) ?? undefined,
+      confirmadaAt: item.status === 'CONFIRMADA' && prev?.status !== 'CONFIRMADA'
+        ? now : (prevExtra.confirmadaAt as string | undefined) ?? undefined,
+    })
+  }
+  return out
+}
 
 // El video subido (tabla `videos` + archivo) se asocia a la reserva al guardarla; si la
 // reserva cambia de video o se borra, el anterior se elimina.
@@ -435,7 +500,7 @@ export async function importReservations(items: Item[], ctx: ApplyContext,
   }
 
   if (cocheras.length) await properties.apply({ upsert: cocheras.map((c) => ({ ...c, photos: [], eliminado: false })) })
-  if (items.length) await reservationRows.apply({ upsert: items })
+  if (items.length) await reservationRows.apply({ upsert: await stampAudit(items, ctx) })
   if (nights.size) {
     await prisma.$transaction([...nights.values()].map(({ propertyId, date }) => prisma.rateEntry.upsert({
       where: { propertyId_date: { propertyId, date } },
@@ -446,7 +511,16 @@ export async function importReservations(items: Item[], ctx: ApplyContext,
 }
 
 export const reservations: Collection = {
-  list: () => reservationRows.list(),
+  // Última modificación: la registrada; las reservas de antes de la auditoría usan la fecha en
+  // que se escribió la fila por última vez (updatedAt). Usuario y cambios de estado: sin dato.
+  async list() {
+    const rows = await prisma.reservation.findMany({ orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] })
+    return rows.map((r) => {
+      const item: Item = { id: Number(r.id), ...fromRow(r as unknown as Item, reservationSpec) }
+      if (!item.modificadoAt) item.modificadoAt = r.updatedAt.toISOString()
+      return item
+    })
+  },
   async apply({ upsert = [], delete: del = [] }, ctx) {
     for (const item of upsert) {
       checkAmounts(item)
@@ -456,7 +530,7 @@ export const reservations: Collection = {
     }
     const freed = [...upsert.filter((i) => i.status === 'CANCELADA').map((i) => toBigId(i.id)), ...del.map(toBigId)]
     for (const item of upsert) await checkAvailability(item, freed)
-    await reservationRows.apply({ upsert, delete: del })
+    await reservationRows.apply({ upsert: await stampAudit(upsert, ctx), delete: del })
     for (const item of upsert) await linkVideo(String(item.id), item.videoUrl)
     await deleteVideosOf(del)
   },
@@ -660,7 +734,7 @@ export const users: Collection = {
 
 // petCharges: precio por mascota y por estadía, { amount: string, currency: 'USD' | 'ARS' }
 // (Propiedades → Categorías → Mascotas).
-export const SETTING_KEYS = ['userSettings', 'channelConfig', 'general', 'petCharges'] as const
+export const SETTING_KEYS = ['userSettings', 'channelConfig', 'general', 'petCharges', 'zonas'] as const
 export type SettingKey = (typeof SETTING_KEYS)[number]
 
 export async function getSetting(key: string): Promise<unknown | null> {

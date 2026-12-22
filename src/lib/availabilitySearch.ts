@@ -47,6 +47,21 @@ export function searchableProperties(properties: Property[]): Property[] {
   return properties.filter(p => (p.category || 'alojamiento') === 'alojamiento' && !p.eliminado && p.enabled !== false)
 }
 
+/** Orden alfabético por nombre (sin acentos ni mayúsculas; «ALEM 2» antes que «ALEM 10»). */
+export const byName = (a: Pick<Property, 'name'>, b: Pick<Property, 'name'>) =>
+  (a.name || '').trim().localeCompare((b.name || '').trim(), 'es', { sensitivity: 'base', numeric: true })
+
+/**
+ * Buscador de propiedades: sólo las elegidas (ids como texto). Sin ninguna elegida —o si
+ * ninguna de las elegidas sigue activa— vale para todas.
+ */
+export function onlySelected<T extends Pick<Property, 'id'>>(properties: T[], ids: string[]): T[] {
+  if (!ids.length) return properties
+  const set = new Set(ids)
+  const chosen = properties.filter(p => set.has(String(p.id)))
+  return chosen.length ? chosen : properties
+}
+
 /** Zonas cargadas en las fichas de los alojamientos, sin repetir y ordenadas. */
 export function zonesOf(properties: Property[]): string[] {
   return [...new Set(searchableProperties(properties).map(p => (p.zona || '').trim()).filter(Boolean))]

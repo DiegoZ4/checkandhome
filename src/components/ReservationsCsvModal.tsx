@@ -4,7 +4,8 @@ import { useState } from 'react'
 import { Download } from 'lucide-react'
 import Modal from './Modal'
 import { useExchangeRate } from '@/lib/exchangeRate'
-import type { Reservation } from '@/lib/reservations'
+import { loadReservations, type Reservation } from '@/lib/reservations'
+import { pullFromServer } from '@/lib/cloudSync'
 import {
   EMPTY_CSV_FILTERS,
   csvFileName,
@@ -38,9 +39,16 @@ export default function ReservationsCsvModal({
   const setRange = (key: keyof CsvFilters, part: keyof DateRange, value: string) =>
     setF(prev => ({ ...prev, [key]: { ...prev[key], [part]: value } }))
 
-  const download = () => {
-    if (error || !rows.length) return
-    downloadCsv(reservationsCsv(rows, cocheraName, rateInfo?.rate ?? null), csvFileName(f))
+  const [busy, setBusy] = useState(false)
+  const download = async () => {
+    if (error || !rows.length || busy) return
+    // Lo último del servidor: la auditoría (última modificación, usuario, pasó a Pendiente de
+    // DNI / Confirmada) la registra el servidor al guardar. Sin conexión, lo de este navegador.
+    setBusy(true)
+    await pullFromServer().catch(() => null)
+    setBusy(false)
+    const fresh = filterForCsv(loadReservations(), f)
+    downloadCsv(reservationsCsv(fresh.length ? fresh : rows, cocheraName, rateInfo?.rate ?? null), csvFileName(f))
     onClose()
   }
 
@@ -90,10 +98,10 @@ export default function ReservationsCsvModal({
           <button
             type="button"
             onClick={download}
-            disabled={!!error || !rows.length}
+            disabled={!!error || !rows.length || busy}
             className="inline-flex items-center gap-2 rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
           >
-            <Download className="h-4 w-4" /> Descargar
+            <Download className="h-4 w-4" /> {busy ? 'Preparando…' : 'Descargar'}
           </button>
         </div>
       </div>

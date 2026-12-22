@@ -4,7 +4,7 @@
 // falta o no se reconoce se omite (queda vacío) y se informa en la vista previa. Nada se inventa.
 // Si ya existe un alojamiento con el mismo nombre se actualiza sólo con los datos del archivo.
 
-import { AMENITIES, BED_TYPES, ZONAS, type BedConfig, type Property } from './properties'
+import { AMENITIES, BED_TYPES, getZonaList, type BedConfig, type Property } from './properties'
 import type { ChargeCategory, ChargeCategoryType, PetCharge } from './chargeCategories'
 import type { SheetTable } from './sheetFile'
 
@@ -134,7 +134,8 @@ export function timeText(raw: string): string {
 function zonaOf(raw: string): string {
   const v = normalize(raw)
   if (!v) return ''
-  return ZONAS.find(z => normalize(z) === v) || ZONAS.find(z => normalize(z).startsWith(v) || v.startsWith(normalize(z))) || ''
+  const zonas = getZonaList()
+  return zonas.find(z => normalize(z) === v) || zonas.find(z => normalize(z).startsWith(v) || v.startsWith(normalize(z))) || ''
 }
 
 /**

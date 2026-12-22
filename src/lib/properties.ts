@@ -155,8 +155,45 @@ export function saveProperties(properties: Property[]) {
   localStorage.setItem(PROPERTIES_STORAGE_KEY, JSON.stringify(properties))
 }
 
-export function getZonaList(): readonly string[] {
-  return ZONAS
+// Lista de zonas editable (botón junto al desplegable de Zona): se guarda en la
+// configuración `zonas` (app_settings, sincronizada por cloudSync). Mientras nunca se
+// editó, vale la lista de siempre (ZONAS).
+export const ZONAS_STORAGE_KEY = 'checkAndPointZonas'
+export const ZONA_MAX_LENGTH = 40
+
+/** Para comparar zonas: sin acentos, minúsculas y espacios simples. */
+export const zonaKey = (z: string) =>
+  z.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
+
+/** Zonas válidas, sin vacías ni repetidas (la primera gana). */
+export function cleanZonas(list: unknown): string[] {
+  if (!Array.isArray(list)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const raw of list) {
+    if (typeof raw !== 'string') continue
+    const z = raw.replace(/\s+/g, ' ').trim()
+    const k = zonaKey(z)
+    if (!k || seen.has(k)) continue
+    seen.add(k)
+    out.push(z)
+  }
+  return out
+}
+
+export function getZonaList(): string[] {
+  if (typeof window === 'undefined') return [...ZONAS]
+  try {
+    const raw = localStorage.getItem(ZONAS_STORAGE_KEY)
+    if (raw === null) return [...ZONAS]
+    return cleanZonas(JSON.parse(raw))
+  } catch {
+    return [...ZONAS]
+  }
+}
+
+export function saveZonaList(list: string[]) {
+  localStorage.setItem(ZONAS_STORAGE_KEY, JSON.stringify(cleanZonas(list)))
 }
 
 /** "14:00" -> "14", "14:30" -> "14:30" */

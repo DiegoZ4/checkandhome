@@ -60,7 +60,7 @@ export function collectionHandlers(collection: Collection, perms: CollectionPerm
       }
 
       try {
-        await collection.apply({ upsert, delete: del }, { userType: auth.user.type })
+        await collection.apply({ upsert, delete: del }, { userType: auth.user.type, userEmail: auth.user.email })
         return NextResponse.json({ ok: true })
       } catch (err) {
         return handleError(err)

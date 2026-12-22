@@ -146,6 +146,10 @@ const COLUMNS: [string, (r: Reservation, c: RowCtx) => string | number][] = [
   ['Horario check-out registrado', r => r.checkOutTime || ''],
   ['Observaciones', r => r.observaciones || ''],
   ['Creada', r => dateTime(r.createdAt)],
+  ['Última modificación', r => dateTime(r.modificadoAt)],
+  ['Usuario de la última modificación', r => r.modificadoPor || ''],
+  ['Pasó a Pendiente de DNI', r => dateTime(r.pendienteDniAt)],
+  ['Pasó a Confirmada', r => dateTime(r.confirmadaAt)],
 ]
 
 const cell = (v: string | number) => {

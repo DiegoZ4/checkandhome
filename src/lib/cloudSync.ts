@@ -42,6 +42,7 @@ export const COLLECTIONS: CollectionConfig[] = [
   { key: 'checkAndPointUserSettings', kind: 'value', endpoint: '/api/settings/userSettings' },
   { key: 'checkAndPointChannelConfig', kind: 'value', endpoint: '/api/settings/channelConfig' },
   { key: 'checkAndPointSettings', kind: 'value', endpoint: '/api/settings/general' },
+  { key: 'checkAndPointZonas', kind: 'value', endpoint: '/api/settings/zonas' },
 ]
 
 const byKey = new Map(COLLECTIONS.map((c) => [c.key, c]))

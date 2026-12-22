@@ -10,12 +10,13 @@ import MoreFiltersModal from '@/components/availability/MoreFiltersModal'
 import ResultCard from '@/components/availability/ResultCard'
 import QuoteDetail from '@/components/availability/QuoteDetail'
 import UnitToggle from '@/components/availability/UnitToggle'
+import PropertyMultiSelect from '@/components/availability/PropertyMultiSelect'
 import AvailabilityCalendar, { startFor, type CalendarSpan } from '@/components/availability/AvailabilityCalendar'
 import { AMENITIES, loadProperties } from '@/lib/properties'
 import { loadAvailabilityData, useExchangeRate } from '@/lib/exchangeRate'
 import { stayNights, type Unit } from '@/lib/availability'
-import { NO_FILTERS, runSearch, zonesOf, type ExtraFilters, type SearchResult } from '@/lib/availabilitySearch'
-import { loadSearchState, saveSearchState, type SortKey } from '@/lib/searchState'
+import { NO_FILTERS, byName, onlySelected, runSearch, searchableProperties, zonesOf, type ExtraFilters, type SearchResult } from '@/lib/availabilitySearch'
+import { loadSearchState, saveSearchState, type CalendarSortKey, type SortKey } from '@/lib/searchState'
 import { loadQuoteHandoff } from '@/lib/quoteHandoff'
 import { DATA_UPDATED_EVENT, pullFromServer } from '@/lib/cloudSync'
 
@@ -24,6 +25,11 @@ const SORTS: { id: SortKey; name: string }[] = [
   { id: 'totalAsc', name: 'Menor precio total' },
   { id: 'totalDesc', name: 'Mayor precio total' },
   { id: 'nightAsc', name: 'Menor promedio por noche' },
+  { id: 'nameAsc', name: 'Nombre (A–Z)' },
+]
+const CALENDAR_SORTS: { id: CalendarSortKey; name: string }[] = [
+  { id: 'free', name: 'Más noches libres' },
+  { id: 'nameAsc', name: 'Nombre (A–Z)' },
 ]
 
 /**
@@ -35,6 +41,7 @@ function sortResults(list: SearchResult[], sort: SortKey): SearchResult[] {
   return [...list].sort((a, b) => {
     if (a.quote.available !== b.quote.available) return a.quote.available ? -1 : 1
     if (priced(a) !== priced(b)) return priced(a) ? -1 : 1
+    if (sort === 'nameAsc') return byName(a.property, b.property)
     if (sort === 'totalDesc') return b.quote.stayTotal - a.quote.stayTotal
     if (sort === 'nightAsc') return a.quote.averagePerNight - b.quote.averagePerNight
     return a.quote.stayTotal - b.quote.stayTotal
@@ -86,10 +93,13 @@ export default function AvailabilitySearchPage() {
   const [view, setView] = useState<'cards' | 'calendar'>(saved.view ?? 'cards')
   const [span, setSpan] = useState<CalendarSpan>(saved.span ?? 14)
   const [calStart, setCalStart] = useState<string | null>(saved.calStart ?? null)
+  // Buscador de propiedades (varias a la vez; [] = todas) y orden del calendario.
+  const [propertyIds, setPropertyIds] = useState<string[]>(Array.isArray(saved.propertyIds) ? saved.propertyIds.map(String) : [])
+  const [calSort, setCalSort] = useState<CalendarSortKey>(saved.calSort === 'nameAsc' ? 'nameAsc' : 'free')
 
   useEffect(() => {
-    saveSearchState({ bar, applied, filters, sort, unit, detailId, view, span, calStart })
-  }, [bar, applied, filters, sort, unit, detailId, view, span, calStart])
+    saveSearchState({ bar, applied, filters, sort, unit, detailId, view, span, calStart, propertyIds, calSort })
+  }, [bar, applied, filters, sort, unit, detailId, view, span, calStart, propertyIds, calSort])
 
   // Volviendo del formulario de reserva al mismo detalle: se recupera la cochera, la seña y
   // la cotización del dólar con que se armó la cotización.
@@ -117,16 +127,27 @@ export default function AvailabilitySearchPage() {
   }, [])
 
   const data = useMemo(() => ({ ...base, usdArs }), [base, usdArs])
+  // Alojamientos que se pueden elegir y los que entran en la búsqueda (los elegidos, o todos).
+  const selectable = useMemo(() => searchableProperties(properties), [properties])
+  const pool = useMemo(() => onlySelected(selectable, propertyIds), [selectable, propertyIds])
+  const chosen = useMemo(
+    () => selectable.filter(p => propertyIds.includes(String(p.id))).sort(byName),
+    [selectable, propertyIds],
+  )
   // Tarjetas: sólo libres toda la estadía. Calendario: también parciales (mismos filtros).
   const results = useMemo(
-    () => (applied ? sortResults(runSearch(properties, applied, data, filters), sort) : []),
-    [applied, properties, data, filters, sort],
+    () => (applied ? sortResults(runSearch(pool, applied, data, filters), sort) : []),
+    [applied, pool, data, filters, sort],
   )
   // Tarjetas que permiten reservar (libres toda la estadía: sin pendiente de DNI en esas fechas).
   const bookableCount = results.filter(r => r.quote.available).length
   const calendarResults = useMemo(
-    () => (applied ? runSearch(properties, applied, data, filters, { partial: true }) : []),
-    [applied, properties, data, filters],
+    () => {
+      if (!applied) return []
+      const list = runSearch(pool, applied, data, filters, { partial: true })
+      return calSort === 'nameAsc' ? [...list].sort((a, b) => byName(a.property, b.property)) : list
+    },
+    [applied, pool, data, filters, calSort],
   )
 
   const onSearch = (values: SearchValues) => {
@@ -196,6 +217,9 @@ export default function AvailabilitySearchPage() {
                 <Search className="h-8 w-8 text-indigo-600 mr-3" />
                 <h1 className="text-3xl font-bold text-gray-900">Buscar disponibilidad</h1>
               </div>
+              <div className="w-full sm:w-auto sm:flex-1 sm:pl-4">
+                <PropertyMultiSelect properties={selectable} value={propertyIds} onChange={setPropertyIds} />
+              </div>
               <UnitToggle value={unit} onChange={setUnit} disabledArs={!usdArs} />
             </div>
 
@@ -214,6 +238,10 @@ export default function AvailabilitySearchPage() {
                   {applied.pets > 0 && <Chip label={petsLabel(applied.pets)} />}
                 </>
               )}
+              {chosen.slice(0, 8).map(p => (
+                <Chip key={p.id} label={p.name} onRemove={() => setPropertyIds(ids => ids.filter(id => id !== String(p.id)))} />
+              ))}
+              {chosen.length > 8 && <Chip label={`+${chosen.length - 8} propiedades`} />}
               {(applied ?? bar).zone !== ALL_ZONES && <Chip label={(applied ?? bar).zone} onRemove={() => setZone(ALL_ZONES)} />}
               {filters.totalMin && <Chip label={`Total desde ${budget(filters.totalMin)}`} onRemove={() => patchFilters({ totalMin: '' })} />}
               {filters.totalMax && <Chip label={`Total hasta ${budget(filters.totalMax)}`} onRemove={() => patchFilters({ totalMax: '' })} />}
@@ -245,10 +273,19 @@ export default function AvailabilitySearchPage() {
                         ? `${results.length} alojamiento${results.length === 1 ? '' : 's'} · ${bookableCount} disponible${bookableCount === 1 ? '' : 's'} toda la estadía`
                         : `${calendarResults.length} alojamiento${calendarResults.length === 1 ? '' : 's'} · ${results.length} libre${results.length === 1 ? '' : 's'} toda la estadía`}
                     </h2>
+                    {view === 'calendar' && calendarResults.length > 1 && (
+                      <label className="flex items-center gap-2 text-sm text-gray-600">
+                        Ordenar:
+                        <select id="calendarSort" value={calSort} onChange={e => setCalSort(e.target.value as CalendarSortKey)}
+                          className="rounded-md border-gray-300 text-sm text-black focus:border-indigo-500 focus:ring-indigo-500">
+                          {CALENDAR_SORTS.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                        </select>
+                      </label>
+                    )}
                     {view === 'cards' && results.length > 1 && (
                       <label className="flex items-center gap-2 text-sm text-gray-600">
                         Ordenar:
-                        <select value={sort} onChange={e => setSort(e.target.value as SortKey)}
+                        <select id="cardsSort" value={sort} onChange={e => setSort(e.target.value as SortKey)}
                           className="rounded-md border-gray-300 text-sm text-black focus:border-indigo-500 focus:ring-indigo-500">
                           {SORTS.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
                         </select>
@@ -268,7 +305,7 @@ export default function AvailabilitySearchPage() {
                 {view === 'calendar' ? (
                   calendarResults.length === 0 ? (
                     <div className="bg-white shadow rounded-lg p-8 text-center text-sm text-gray-500">
-                      No hay alojamientos que cumplan los requisitos de la búsqueda y los filtros seleccionados.
+                      No hay alojamientos que cumplan los requisitos de la búsqueda y los filtros seleccionados{chosen.length ? ' entre las propiedades elegidas' : ''}.
                     </div>
                   ) : (
                     <AvailabilityCalendar
@@ -286,7 +323,7 @@ export default function AvailabilitySearchPage() {
                   )
                 ) : results.length === 0 ? (
                   <div className="bg-white shadow rounded-lg p-8 text-center text-sm text-gray-500">
-                    No hay alojamientos disponibles para toda la estadía con los filtros seleccionados.
+                    No hay alojamientos disponibles para toda la estadía con los filtros seleccionados{chosen.length ? ' entre las propiedades elegidas' : ''}.
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">

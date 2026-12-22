@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useRef } from 'react'
-import { Calendar, Plus, Search, Eye, Edit, Trash2, SlidersHorizontal, Users, Minus, Check, X, Download, Upload, ChevronDown } from 'lucide-react'
+import { Calendar, Plus, Search, Eye, Edit, Trash2, SlidersHorizontal, Users, Minus, Check, X, Download, Upload, ChevronDown, ArrowUp, ArrowDown, ArrowUpDown } from 'lucide-react'
 import Link from 'next/link'
 import Navbar from '@/components/Navbar'
 import ReservationsCsvModal from '@/components/ReservationsCsvModal'
@@ -24,9 +24,16 @@ import {
   formatAmount,
 } from '@/lib/reservations'
 import { useExchangeRate } from '@/lib/exchangeRate'
-import { loadProperties, Property, ZONAS, PROPERTY_TYPES, AMENITIES } from '@/lib/properties'
+import { loadProperties, Property, getZonaList, PROPERTY_TYPES, AMENITIES } from '@/lib/properties'
 import { canCurrent, currentUserType, isAdminType } from '@/lib/permissions'
 import { formatDay } from '@/lib/rates'
+import {
+  STATUS_FILTERS, matchesStatus, statusCounts, sortReservations, nextSort, SORTABLE_HEADERS,
+  type StatusFilter, type SortState,
+} from '@/lib/bookingsView'
+
+// Filtro de estado y orden elegidos: se conservan en la pestaña al ir a Ver / Editar y volver.
+const VIEW_KEY = 'checkAndHomeBookingsView'
 
 const BEDROOM_BUCKETS = ['1', '2', '3', '4', '+ de 5'] as const
 
@@ -41,6 +48,10 @@ export default function BookingsPage() {
 
   // Búsqueda rápida (se aplica mientras se escribe): ID, huésped, DNI, teléfono o propiedad.
   const [fText, setFText] = useState('')
+
+  // Filtro rápido por estado y orden por columna (clic en el encabezado).
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('TODAS')
+  const [sort, setSort] = useState<SortState | null>(null)
 
   // Buscador avanzado
   const [showAdvanced, setShowAdvanced] = useState(false)
@@ -90,8 +101,18 @@ export default function BookingsPage() {
     setReservations(loadReservations())
     setProperties(loadProperties())
     setIsAdmin(isAdminType(currentUserType()))
+    try {
+      const v = JSON.parse(sessionStorage.getItem(VIEW_KEY) || 'null')
+      if (v && STATUS_FILTERS.some(f => f.id === v.status)) setStatusFilter(v.status)
+      if (v?.sort && Object.values(SORTABLE_HEADERS).includes(v.sort.key) && (v.sort.dir === 'asc' || v.sort.dir === 'desc')) setSort(v.sort)
+    } catch { /* sin vista guardada */ }
     setLoading(false)
   }, [])
+
+  useEffect(() => {
+    if (loading) return
+    sessionStorage.setItem(VIEW_KEY, JSON.stringify({ status: statusFilter, sort }))
+  }, [loading, statusFilter, sort])
 
   const toggleInList = (list: string[], value: string, setList: (v: string[]) => void) => {
     setList(list.includes(value) ? list.filter(v => v !== value) : [...list, value])
@@ -156,7 +177,7 @@ export default function BookingsPage() {
     })
   }
 
-  const filtered = reservations.filter(r => {
+  const searched = reservations.filter(r => {
     if (!matchesText(r)) return false
     if (!applied) return true
     if (applied.property && !r.propertyName.toLowerCase().includes(applied.property)) return false
@@ -179,6 +200,10 @@ export default function BookingsPage() {
     }
     return true
   })
+  // Cantidades por estado sobre lo buscado; después, el estado elegido y el orden.
+  const counts = statusCounts(searched)
+  const filtered = sortReservations(searched.filter(r => matchesStatus(r, statusFilter)), sort, liveRate)
+  const statusName = STATUS_FILTERS.find(f => f.id === statusFilter)?.name || ''
 
   if (loading) {
     return (
@@ -438,7 +463,7 @@ export default function BookingsPage() {
                   />
                   <CheckboxGroup
                     title="Zonas"
-                    options={ZONAS.map(z => ({ id: z, name: z }))}
+                    options={getZonaList().map(z => ({ id: z, name: z }))}
                     selected={fZonas}
                     onToggle={(id) => toggleInList(fZonas, id, setFZonas)}
                   />
@@ -467,17 +492,50 @@ export default function BookingsPage() {
           )}
         </div>
 
+        {/* Filtro rápido por estado */}
+        <div className="mb-4" role="group" aria-label="Filtrar por estado">
+          <p className="mb-1 text-sm font-medium text-gray-700">Estado</p>
+          <div id="statusFilter" className="flex flex-wrap gap-2">
+            {STATUS_FILTERS.filter(f => f.id !== 'PENDIENTE_SIN_TIPO' || counts[f.id] > 0 || statusFilter === f.id).map(f => {
+              const active = statusFilter === f.id
+              const pending = f.id.startsWith('PENDIENTE')
+              return (
+                <button key={f.id} type="button" data-status-filter={f.id} aria-pressed={active}
+                  onClick={() => setStatusFilter(f.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm font-medium transition-colors ${
+                    active
+                      ? 'border-indigo-600 bg-indigo-600 text-white'
+                      : pending && counts[f.id] > 0
+                        ? 'border-yellow-300 bg-yellow-50 text-yellow-900 hover:bg-yellow-100'
+                        : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
+                  }`}>
+                  {f.name}
+                  <span className={`rounded-full px-1.5 text-xs ${active ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-600'}`}>{counts[f.id]}</span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
         {/* Tabla */}
         {filtered.length === 0 ? (
           <div className="bg-white shadow rounded-lg">
             <div className="text-center py-12">
               <Calendar className="mx-auto h-12 w-12 text-gray-400" />
               <h3 className="mt-2 text-sm font-medium text-gray-900">
-                {reservations.length === 0 ? 'No hay reservas registradas' : 'No se encontraron resultados'}
+                {reservations.length === 0 ? 'No hay reservas registradas'
+                  : statusFilter !== 'TODAS' && searched.length > 0 ? `No hay reservas en «${statusName}»`
+                  : 'No se encontraron resultados'}
               </h3>
               <p className="mt-1 text-sm text-gray-500">
                 {reservations.length === 0 ? 'Comienza agregando una nueva reserva.' : 'Prueba con otros criterios de búsqueda.'}
               </p>
+              {reservations.length > 0 && statusFilter !== 'TODAS' && (
+                <button type="button" onClick={() => setStatusFilter('TODAS')}
+                  className="mt-4 inline-flex items-center rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50">
+                  Ver todas las reservas
+                </button>
+              )}
               {reservations.length === 0 && canEdit && (
                 <div className="mt-6">
                   <Link href="/bookings/new" className="inline-flex items-center px-4 py-2 border border-transparent shadow-sm text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700">
@@ -496,7 +554,20 @@ export default function BookingsPage() {
                   <tr>
                     <th className="sticky left-0 z-10 bg-gray-100 px-3 py-3 text-left text-xs font-medium text-gray-600 uppercase tracking-wider whitespace-nowrap">Acciones</th>
                     {['ID', 'Estado', 'Propiedad', 'Check-in', 'Check-out', 'Pax', 'Nombre', 'Apellido', 'Teléfono', 'DNI', 'Archivo', 'Moneda', 'Cotización', 'Canal', 'Noches', 'Valor noches', 'Mascotas', 'Cochera', 'Cargos', 'Descuentos', 'Total'].map((h) => (
-                      <th key={h} className="px-3 py-3 text-left text-xs font-medium text-gray-600 uppercase tracking-wider whitespace-nowrap">{h}</th>
+                      <th key={h} scope="col"
+                        aria-sort={sort && SORTABLE_HEADERS[h] === sort.key ? (sort.dir === 'asc' ? 'ascending' : 'descending') : undefined}
+                        className="px-3 py-3 text-left text-xs font-medium text-gray-600 uppercase tracking-wider whitespace-nowrap">
+                        {SORTABLE_HEADERS[h] ? (
+                          <button type="button" data-sort={SORTABLE_HEADERS[h]} onClick={() => setSort(nextSort(sort, SORTABLE_HEADERS[h]))}
+                            title={`Ordenar por ${h}`}
+                            className={`group inline-flex items-center gap-1 uppercase tracking-wider hover:text-gray-900 ${sort?.key === SORTABLE_HEADERS[h] ? 'text-indigo-700' : ''}`}>
+                            {h}
+                            {sort?.key === SORTABLE_HEADERS[h]
+                              ? (sort.dir === 'asc' ? <ArrowUp className="h-3.5 w-3.5" /> : <ArrowDown className="h-3.5 w-3.5" />)
+                              : <ArrowUpDown className="h-3.5 w-3.5 text-gray-400 group-hover:text-gray-600" />}
+                          </button>
+                        ) : h}
+                      </th>
                     ))}
                   </tr>
                 </thead>

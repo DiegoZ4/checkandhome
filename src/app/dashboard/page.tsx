@@ -1,28 +1,22 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { Building2, Users, Calendar, DollarSign, Package, TrendingUp, Eye, EyeOff, LogOut, Receipt, Home, Building, BarChart } from 'lucide-react'
+import { Building2, Users, Calendar, DollarSign, Package, TrendingUp, LogOut, Receipt, Home, Building, BarChart } from 'lucide-react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import ChannelStatusWidget from '@/components/ChannelStatusWidget'
 import Navbar from '@/components/Navbar'
-import { decodeTokenPayload, pullFromServer } from '@/lib/cloudSync'
-
-interface User {
-  email: string;
-  role: string;
-  name?: string;
-  token: string;
-}
+import { decodeTokenPayload } from '@/lib/cloudSync'
+import { loginUrl } from '@/lib/access'
 
 export default function DashboardPage() {
-  const [isLoggedIn, setIsLoggedIn] = useState(false)
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [showPassword, setShowPassword] = useState(false)
-  const [isLoading, setIsLoading] = useState(false)
-  const [error, setError] = useState('')
-  const [user, setUser] = useState<User | null>(null)
-  const [isCheckingAuth, setIsCheckingAuth] = useState(true)
+  const router = useRouter()
+  // CloudSyncGate monta las páginas sólo en el navegador: se puede leer localStorage acá.
+  const [isLoggedIn] = useState(() => {
+    const storedToken = localStorage.getItem('checkAndPointToken')
+    const tokenData = storedToken && localStorage.getItem('checkAndPointUser') ? decodeTokenPayload(storedToken) : null
+    return !!tokenData?.exp && tokenData.exp > Date.now() / 1000
+  })
 
   // Cargar estadísticas reales
   useEffect(() => {
@@ -71,176 +65,21 @@ export default function DashboardPage() {
   }
 
   const stats = isLoggedIn ? getStats() : { totalUnits: 0, activeBookings: 0, monthlyExpenses: 0, lowStockItems: 0 }
+  // Sin sesión vigente (vencida o inválida): a la página de acceso, volviendo al panel.
   useEffect(() => {
-    const checkAuthToken = () => {
-      const storedToken = localStorage.getItem('checkAndPointToken')
-      const storedUser = localStorage.getItem('checkAndPointUser')
-      
-      if (storedToken && storedUser) {
-        try {
-          const userData = JSON.parse(storedUser)
-          const tokenData = decodeTokenPayload(storedToken)
-          if (!tokenData) throw new Error('token inválido')
-          const currentTime = Date.now() / 1000
-          
-          if (tokenData.exp && tokenData.exp > currentTime) {
-            setUser(userData)
-            setIsLoggedIn(true)
-          } else {
-            // Token expirado
-            localStorage.removeItem('checkAndPointToken')
-            localStorage.removeItem('checkAndPointUser')
-          }
-        } catch (error) {
-          // Token inválido
-          localStorage.removeItem('checkAndPointToken')
-          localStorage.removeItem('checkAndPointUser')
-        }
-      }
-      setIsCheckingAuth(false)
-    }
-
-    checkAuthToken()
-  }, [])
-
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setIsLoading(true)
-    setError('')
-
-    try {
-      // El servidor valida las credenciales (usuarios creados + cuentas demo)
-      // y devuelve un token firmado.
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email.trim(), password }),
-      })
-      const body = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        setError(body.error || 'Email o contraseña incorrectos')
-        return
-      }
-
-      const { token, user: userData } = body as { token: string; user: Omit<User, 'token'> }
-      localStorage.setItem('checkAndPointToken', token)
-      localStorage.setItem('checkAndPointUser', JSON.stringify(userData))
-
-      // Traer los datos guardados en el servidor antes de mostrar el panel.
-      await pullFromServer(token)
-
-      setUser({ ...userData, token })
-      setIsLoggedIn(true)
-      
-    } catch (error) {
-      setError('Error durante el inicio de sesión')
-    } finally {
-      setIsLoading(false)
-    }
-  }
+    if (isLoggedIn) return
+    localStorage.removeItem('checkAndPointToken')
+    localStorage.removeItem('checkAndPointUser')
+    router.replace(loginUrl('/dashboard'))
+  }, [isLoggedIn, router])
 
   // Mostrar spinner mientras verifica autenticación
-  if (isCheckingAuth) {
+  if (!isLoggedIn) {
     return (
       <div className="min-h-screen bg-gray-50 flex items-center justify-center">
         <div className="text-center">
           <Building2 className="h-12 w-12 text-indigo-600 mx-auto animate-pulse" />
           <p className="mt-2 text-gray-600">Verificando sesión...</p>
-        </div>
-      </div>
-    )
-  }
-
-  if (!isLoggedIn) {
-    return (
-      <div className="min-h-screen bg-gray-50 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
-        <div className="sm:mx-auto sm:w-full sm:max-w-md">
-          <div className="flex justify-center">
-            <Building2 className="h-12 w-12 text-indigo-600" />
-          </div>
-          <h2 className="mt-6 text-center text-3xl font-extrabold text-gray-900">
-            Iniciar Sesión en Check and Home
-          </h2>
-          <p className="mt-2 text-center text-sm text-gray-600">
-            Ingresá con tu usuario y contraseña.
-          </p>
-        </div>
-
-        <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
-          <div className="bg-white py-8 px-4 shadow sm:rounded-lg sm:px-10">
-            <form className="space-y-6" onSubmit={handleLogin}>
-              {error && (
-                <div className="bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-md text-sm">
-                  {error}
-                </div>
-              )}
-              
-              <div>
-                <label htmlFor="email" className="block text-sm font-medium text-gray-700">
-                  Usuario o correo electrónico
-                </label>
-                <div className="mt-1">
-                  <input
-                    id="email"
-                    name="email"
-                    type="text"
-                    autoComplete="username"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className="appearance-none block w-full px-3 py-2 border border-gray-300 rounded-md placeholder-gray-400 text-black focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
-                    placeholder="Ingrese su usuario o correo"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="password" className="block text-sm font-medium text-gray-700">
-                  Contraseña
-                </label>
-                <div className="mt-1 relative">
-                  <input
-                    id="password"
-                    name="password"
-                    type={showPassword ? 'text' : 'password'}
-                    autoComplete="current-password"
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="appearance-none block w-full px-3 py-2 pr-10 border border-gray-300 rounded-md placeholder-gray-400 text-black focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
-                    placeholder="Ingrese su contraseña"
-                  />
-                  <button
-                    type="button"
-                    className="absolute inset-y-0 right-0 pr-3 flex items-center"
-                    onClick={() => setShowPassword(!showPassword)}
-                  >
-                    {showPassword ? (
-                      <EyeOff className="h-5 w-5 text-gray-400" />
-                    ) : (
-                      <Eye className="h-5 w-5 text-gray-400" />
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <button
-                  type="submit"
-                  disabled={isLoading}
-                  className="group relative w-full flex justify-center py-2 px-4 border border-transparent text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {isLoading ? 'Iniciando sesión...' : 'Iniciar Sesión'}
-                </button>
-              </div>
-            </form>
-
-            <div className="mt-6">
-              <Link href="/" className="text-indigo-600 hover:text-indigo-500 text-sm font-medium">
-                ← Volver al inicio
-              </Link>
-            </div>
-          </div>
         </div>
       </div>
     )

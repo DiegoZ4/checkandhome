@@ -7,6 +7,7 @@ import {
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { can, permissionForPath, userTypeOf } from '@/lib/permissions'
+import { LOGIN_PATH } from '@/lib/access'
 import ExchangeRateBadge from './ExchangeRateBadge'
 
 interface User {
@@ -148,7 +149,7 @@ export default function Navbar({ title = "Check and Home" }: NavbarProps) {
     localStorage.removeItem('checkAndPointUser')
     setIsLoggedIn(false)
     setUser(null)
-    router.push('/')
+    router.push(LOGIN_PATH)
   }
 
   // ---- Navbar simple (sin sesión) ----
@@ -157,14 +158,11 @@ export default function Navbar({ title = "Check and Home" }: NavbarProps) {
       <header className="bg-white shadow">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between items-center py-5">
-            <Link href="/" className="flex items-center">
+            {/* La portada es estática (fuera del router): enlace común. Sin enlace al acceso: es privado. */}
+            <a href="/" className="flex items-center">
               <Building2 className="h-8 w-8 text-indigo-600" />
               <span className="ml-3 text-xl font-bold text-gray-900">Check and Home</span>
-            </Link>
-            <nav className="flex space-x-6 text-sm">
-              <Link href="/" className="text-gray-500 hover:text-gray-700">Inicio</Link>
-              <Link href="/dashboard" className="text-gray-500 hover:text-gray-700">Acceder</Link>
-            </nav>
+            </a>
           </div>
         </div>
       </header>

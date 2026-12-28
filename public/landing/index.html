@@ -58,10 +58,9 @@ button.addEventListener('click',function(){var open=nav.classList.toggle('open')
 nav.querySelectorAll('a').forEach(function(a){a.addEventListener('click',closeMenu)});
 document.addEventListener('keydown',function(e){if(e.key==='Escape')closeMenu()});
 toggle.addEventListener('click',function(){var l=lang==='es'?'en':'es';try{localStorage.setItem(LANG_KEY,l)}catch(e){}setLang(l)});
-// Español por defecto; inglés si se eligió antes o si el navegador no está en español.
+// Inglés por defecto; español sólo si se eligió con el botón (se recuerda).
 var saved=null;try{saved=localStorage.getItem(LANG_KEY)}catch(e){}
-var nav0=(navigator.languages&&navigator.languages[0])||navigator.language||'es';
-setLang(saved==='en'||saved==='es'?saved:(/^es\b/i.test(nav0)?'es':'en'));
+setLang(saved==='es'?'es':'en');
 })();
 </script>
 </body></html>
